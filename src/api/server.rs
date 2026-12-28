@@ -1,10 +1,17 @@
-use std::io::{self, Write};
+mod transport;
+pub(super) use transport::ApiStream;
+pub(crate) mod tcp;
+#[cfg(test)]
+use crate::ipc::{set_local_stream_polling, LocalStream};
+use std::io;
+#[cfg(test)]
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use interprocess::local_socket::traits::{ListenerExt as _, Stream as _};
+use interprocess::local_socket::traits::ListenerExt as _;
 use tracing::{debug, error, info, warn};
 
 #[cfg(all(test, unix))]
@@ -17,9 +24,8 @@ use crate::api::subscriptions::ActiveSubscription;
 use crate::api::wait::{prompt_agent, wait_for_agent, wait_for_event, wait_for_output};
 use crate::api::{request_changes_ui, socket_path, ApiRequestMessage, ApiRequestSender, EventHub};
 use crate::ipc::{
-    bind_local_listener, is_connection_closed_error, local_stream_peer_closed,
-    poll_local_stream_read, remove_socket_file_if_owned, set_local_stream_polling,
-    socket_file_identity, LocalStream, LocalStreamRead, SocketFileIdentity,
+    bind_local_listener, is_connection_closed_error, remove_socket_file_if_owned,
+    socket_file_identity, LocalStreamRead, SocketFileIdentity,
 };
 use crate::server::shutdown::{ServerStop, ShutdownReason};
 
@@ -326,7 +332,7 @@ fn handle_connection(
 }
 
 fn handle_connection_with_stop(
-    mut stream: LocalStream,
+    mut stream: impl ApiStream,
     api_tx: &ApiRequestSender,
     event_hub: &EventHub,
     running: &Arc<AtomicBool>,
@@ -334,7 +340,7 @@ fn handle_connection_with_stop(
     server_stop: Option<&ServerStop>,
     #[cfg(unix)] ssh_agents: Option<&crate::platform::ssh_agent::SshAgentRegistry>,
 ) -> std::io::Result<()> {
-    if let Err(err) = stream.set_send_timeout(Some(STREAM_WRITE_TIMEOUT)) {
+    if let Err(err) = stream.write_deadline(STREAM_WRITE_TIMEOUT) {
         debug!(err = %err, "api connection write timeout unavailable");
     }
 
@@ -411,10 +417,10 @@ fn handle_connection_with_stop(
                     result: ResponseResult::Ok {},
                 },
             )?;
-            set_local_stream_polling(&mut stream, true)?;
+            stream.polling(true)?;
             let mut byte = [0];
             while running.load(Ordering::Relaxed) {
-                match poll_local_stream_read(&mut stream, &mut byte)? {
+                match stream.poll_read(&mut byte)? {
                     LocalStreamRead::Pending => {
                         // SSH can unlink an inherited socket after its bridge's lease closes.
                         lease.refresh()?;
@@ -488,7 +494,7 @@ fn handle_connection_with_stop(
         method_body => {
             let (response_write_tx, response_write_rx) = std::sync::mpsc::channel();
             let stop_caller = matches!(method_body, Method::ServerStop(_))
-                .then(|| crate::platform::local_stream_peer_description(&stream))
+                .then(|| stream.peer_description())
                 .flatten();
             let response = handle_request(
                 Request {
@@ -520,7 +526,7 @@ fn handle_connection_with_stop(
 }
 
 fn finish_wait_response(
-    stream: &mut LocalStream,
+    stream: &mut impl ApiStream,
     response: Option<String>,
     request_id: &str,
     method: &'static str,
@@ -621,29 +627,29 @@ fn api_response_outcome(response: &str) -> &'static str {
     }
 }
 
-fn read_initial_request_line(stream: &mut LocalStream) -> std::io::Result<Option<String>> {
+fn read_initial_request_line(stream: &mut impl ApiStream) -> std::io::Result<Option<String>> {
     read_initial_request_line_with_timeout(stream, INITIAL_REQUEST_TIMEOUT)
 }
 
 fn read_initial_request_line_with_timeout(
-    stream: &mut LocalStream,
+    stream: &mut impl ApiStream,
     timeout: Duration,
 ) -> std::io::Result<Option<String>> {
     read_initial_request_line_with_limits(stream, timeout, MAX_INITIAL_REQUEST_BYTES)
 }
 
 fn read_initial_request_line_with_limits(
-    stream: &mut LocalStream,
+    stream: &mut impl ApiStream,
     timeout: Duration,
     max_bytes: usize,
 ) -> std::io::Result<Option<String>> {
-    set_local_stream_polling(stream, true)?;
+    stream.polling(true)?;
     let deadline = Instant::now() + timeout;
     let mut bytes = Vec::new();
     let mut byte = [0u8; 1];
 
     let result = loop {
-        let read = match poll_local_stream_read(stream, &mut byte) {
+        let read = match stream.poll_read(&mut byte) {
             Ok(read) => read,
             Err(err) => break Err(err),
         };
@@ -674,7 +680,7 @@ fn read_initial_request_line_with_limits(
             }
         }
     };
-    set_local_stream_polling(stream, false)?;
+    stream.polling(false)?;
     result
 }
 
@@ -809,7 +815,7 @@ mod windows_tests {
 }
 
 fn stream_subscriptions(
-    mut stream: LocalStream,
+    mut stream: impl ApiStream,
     request_id: String,
     params: crate::api::schema::EventsSubscribeParams,
     api_tx: &ApiRequestSender,
@@ -890,13 +896,16 @@ fn stream_subscriptions(
     }
 }
 
-fn write_text_line(stream: &mut LocalStream, value: &str) -> std::io::Result<()> {
+fn write_text_line(stream: &mut impl ApiStream, value: &str) -> std::io::Result<()> {
     stream.write_all(value.as_bytes())?;
     stream.write_all(b"\n")?;
     stream.flush()
 }
 
-fn write_text_line_allow_disconnect(stream: &mut LocalStream, value: &str) -> std::io::Result<()> {
+fn write_text_line_allow_disconnect(
+    stream: &mut impl ApiStream,
+    value: &str,
+) -> std::io::Result<()> {
     match write_text_line(stream, value) {
         Err(err) if is_connection_closed_error(&err) => Ok(()),
         result => result,
@@ -904,7 +913,7 @@ fn write_text_line_allow_disconnect(stream: &mut LocalStream, value: &str) -> st
 }
 
 fn write_json_line<T: serde::Serialize>(
-    stream: &mut LocalStream,
+    stream: &mut impl ApiStream,
     value: &T,
 ) -> std::io::Result<()> {
     let encoded = serde_json::to_string(value)
@@ -913,7 +922,7 @@ fn write_json_line<T: serde::Serialize>(
 }
 
 fn write_json_line_allow_disconnect<T: serde::Serialize>(
-    stream: &mut LocalStream,
+    stream: &mut impl ApiStream,
     value: &T,
 ) -> std::io::Result<()> {
     let encoded = serde_json::to_string(value)
@@ -922,14 +931,14 @@ fn write_json_line_allow_disconnect<T: serde::Serialize>(
 }
 
 pub(super) fn should_stop_connection(
-    stream: &mut LocalStream,
+    stream: &mut impl ApiStream,
     running: &Arc<AtomicBool>,
 ) -> std::io::Result<bool> {
     if !running.load(Ordering::Relaxed) {
         return Ok(true);
     }
 
-    local_stream_peer_closed(stream)
+    stream.peer_closed()
 }
 
 pub(super) fn dispatch_to_app_with_timeout(

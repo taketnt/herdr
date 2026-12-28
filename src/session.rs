@@ -156,7 +156,24 @@ pub(crate) fn clear_explicit_session_for_test() {
     EXPLICIT_SESSION_REQUESTED.store(false, Ordering::Relaxed);
 }
 
+// API-only instances must not restore or overwrite local TUI sessions of the same name.
+static TCP_STORAGE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub(crate) fn select_tcp_storage() -> std::io::Result<()> {
+    let name = active_name().ok_or_else(|| std::io::Error::other("missing TCP session name"))?;
+    TCP_STORAGE
+        .set(crate::config::config_dir().join("tcp-sessions").join(name))
+        .map_err(|_| std::io::Error::other("TCP storage already selected"))
+}
+
+pub(crate) fn tcp_only() -> bool {
+    TCP_STORAGE.get().is_some()
+}
+
 pub fn data_dir() -> PathBuf {
+    if let Some(dir) = TCP_STORAGE.get() {
+        return dir.clone();
+    }
     data_dir_for(active_name().as_deref())
 }
 

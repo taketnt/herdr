@@ -1,3 +1,4 @@
+pub(crate) use server::tcp;
 pub mod client;
 mod event_hub;
 pub mod schema;

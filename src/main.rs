@@ -555,6 +555,18 @@ fn main() -> io::Result<()> {
         std::process::exit(2);
     }
 
+    if args.get(1).map(String::as_str) == Some("tcp-server") {
+        if args.len() != 2
+            || !session::explicit_session_requested()
+            || session::active_name().is_none()
+        {
+            return Err(std::io::Error::other(
+                "usage: herdr --session NAME tcp-server (provide token on stdin)",
+            ));
+        }
+        session::select_tcp_storage()?;
+        return server::headless::run_server();
+    }
     finish_cli(cli::maybe_run(&args))?;
 
     if args.get(1).map(String::as_str) == Some("remote-api-bridge") {
@@ -616,6 +628,7 @@ fn main() -> io::Result<()> {
         println!("       herdr update [--handoff]");
         println!("       herdr channel set <stable|preview>");
         println!("       herdr machine <subcommand> ...");
+        println!("       herdr --session NAME tcp-server  (API only, token on stdin)");
         println!("       herdr server stop");
         println!("       herdr server reload-config");
         println!("       herdr api <subcommand> ...");
