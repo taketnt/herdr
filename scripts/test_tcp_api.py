@@ -20,9 +20,9 @@ class LoopbackTests(unittest.TestCase):
         self.binary = Path(os.environ.get("HERDR_TEST_BIN", "target/debug/herdr")).resolve()
         self.token = secrets.token_hex(32).encode() + b"\n"
 
-    def launch(self, token):
+    def launch(self, token, *options):
         proc = subprocess.Popen(
-            [self.binary, "--session", "work", "tcp-server"],
+            [self.binary, "--session", "work", "tcp-server", *options],
             cwd=self.root,
             env=dict(HOME=str(self.root), PATH="/usr/bin:/bin", SHELL="/bin/sh",
                      XDG_CONFIG_HOME=str(self.root), XDG_RUNTIME_DIR=str(self.root),
@@ -61,6 +61,32 @@ class LoopbackTests(unittest.TestCase):
             self.assertEqual(reply["id"], "test")
             self.assertIn("result", reply)
             return reply["result"]
+
+    def test_explicit_listener_reports_actual_address_and_rejects_conflict(self):
+        with socket.socket() as selected:
+            selected.bind(("127.0.0.1", 0))
+            port = selected.getsockname()[1]
+        endpoint = f"127.0.0.1:{port}"
+        proc = self.launch(self.token, "--listen", endpoint)
+        self.assertTrue(select.select([proc.stdout], [], [], 10)[0])
+        self.assertEqual(json.loads(proc.stdout.readline()), {"host": "127.0.0.1", "port": port})
+        self.address = ("127.0.0.1", port)
+        self.assertEqual(self.call("ping")["type"], "pong")
+        self.call("server.stop")
+        self.assertEqual(proc.wait(timeout=10), 0)
+        with socket.socket() as busy:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            conflict = self.launch(self.token, "--listen", f"127.0.0.1:{busy.getsockname()[1]}")
+            self.assertNotEqual(conflict.wait(timeout=5), 0)
+            self.assertEqual(conflict.stdout.read(), b"")
+
+    def test_invalid_listen_does_not_fall_back(self):
+        for args in [("--listen",), ("--listen", "localhost:9000"), ("--listen", "127.0.0.1:65536"),
+                     ("--listen", "127.0.0.1:0", "--listen", "127.0.0.1:0")]:
+            proc = self.launch(self.token, *args)
+            self.assertNotEqual(proc.wait(timeout=5), 0)
+            self.assertEqual(proc.stdout.read(), b"")
 
     def test_invalid_startup_secret(self):
         for bad in [b"", b"z" * 64 + b"\n", b"a" * 64 + b" "]:

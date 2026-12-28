@@ -1,11 +1,12 @@
 use super::*;
 
 /// Run the headless server. This is the entry point called from main.rs.
-pub fn run_server() -> io::Result<()> {
+pub fn run_server(listen: Option<std::net::SocketAddr>) -> io::Result<()> {
     let launcher_warning = crate::platform::leave_launcher_job();
     crate::platform::ignore_server_hangup();
     let args: Vec<String> = std::env::args().collect();
-    let handoff_import = args.get(2).map(String::as_str) == Some("--handoff-import");
+    let handoff_import =
+        listen.is_none() && args.get(2).map(String::as_str) == Some("--handoff-import");
     let process_context = crate::platform::prepare_server_process(handoff_import);
     init_logging();
     if let Some(warning) = launcher_warning {
@@ -41,10 +42,11 @@ pub fn run_server() -> io::Result<()> {
     let server_stop = crate::server::shutdown::ServerStop::default();
 
     // Start the JSON API socket server.
-    let (api_server, tcp) = if crate::session::tcp_only() {
+    let (api_server, tcp) = if let Some(address) = listen {
         (
             None,
             Some(api::tcp::start(
+                address,
                 api_tx.clone(),
                 event_hub.clone(),
                 server_stop.clone(),
@@ -106,7 +108,7 @@ pub fn run_server() -> io::Result<()> {
             writeln!(
                 out,
                 "{}",
-                serde_json::json!({"host":"127.0.0.1","port":tcp.port})
+                serde_json::json!({"host":tcp.address.ip(),"port":tcp.address.port()})
             )?;
             out.flush()?;
         } else {

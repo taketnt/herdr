@@ -1,8 +1,8 @@
-//! Opt-in, API-only loopback transport for a supervising process.
+//! Opt-in, API-only TCP transport for a supervising process.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::io::{IsTerminal, Read};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread;
 
 const MAX_CONNECTIONS: usize = 64;
@@ -10,7 +10,7 @@ const AUTH_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub(crate) struct TcpServer {
     running: Arc<AtomicBool>,
-    pub(crate) port: u16,
+    pub(crate) address: SocketAddr,
     _lock: std::fs::File,
 }
 
@@ -53,6 +53,7 @@ fn authenticate(stream: &mut TcpStream, digest: &[u8; 32]) -> io::Result<bool> {
 }
 
 pub(crate) fn start(
+    listen: SocketAddr,
     api_tx: ApiRequestSender,
     hub: EventHub,
     stop: ServerStop,
@@ -70,8 +71,8 @@ pub(crate) fn start(
         .open(dir.join("tcp.lock"))?;
     lock.try_lock().map_err(io::Error::from)?;
     let digest = token_digest(io::stdin().lock())?;
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let port = listener.local_addr()?.port();
+    let listener = TcpListener::bind(listen)?;
+    let address = listener.local_addr()?;
     listener.set_nonblocking(true)?;
     let running = Arc::new(AtomicBool::new(true));
     let active = running.clone();
@@ -134,7 +135,7 @@ pub(crate) fn start(
     })?;
     Ok(TcpServer {
         running,
-        port,
+        address,
         _lock: lock,
     })
 }

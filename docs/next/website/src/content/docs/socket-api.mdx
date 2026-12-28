@@ -7,7 +7,7 @@ Herdr exposes a local socket API for scripts and agents that need to inspect or 
 
 Most automation should start with the CLI wrappers. Use the raw socket API only when you need direct request/response control or long-lived event subscriptions.
 
-## Loopback JSON API for supervisors
+## TCP JSON API for supervisors
 
 This fork adds an opt-in foreground server for local automation. Run
 `herdr --session work tcp-server` as a child with private stdin and stdout
@@ -17,7 +17,7 @@ Close the pipe after writing. A terminal is rejected. Generate a fresh
 secret on every launch and keep it out of arguments, logs and pane environments.
 
 Read one readiness line from stdout, for example
-`{"host":"127.0.0.1","port":49152}`. The OS assigns the port. Connect only
+`{"host":"127.0.0.1","port":49152}`. By default the listener is 127.0.0.1:0 and the OS assigns the port. Connect only
 while that child is alive. Each connection starts with the exact same
 65-byte token line followed by one ordinary JSON API request and LF.
 The server closes failed authentication attempts without a JSON response.
@@ -56,7 +56,26 @@ with subprocess.Popen(["herdr", "--session", "work", "tcp-server"],
 
 The token grants control over the entire session including shell input.
 Traffic is plaintext and the server does not authenticate itself. Use only
-on a trusted host. Never forward the port or reuse an endpoint after exit.
+on a trusted host or an isolated private container network. Never reuse an endpoint after exit.
+
+### Native and container listeners
+
+`tcp-server --listen IP:PORT` accepts a literal socket address, including
+`127.0.0.1:19000` and `[::1]:19000`. A malformed or busy address fails startup.
+Readiness reports the actual bound address. A wildcard address describes
+the listener and must never be used as a client destination.
+
+Native sessions can run independently of any container engine. For a
+Linux container, run the Linux build with `--session work tcp-server --listen 0.0.0.0:9000`
+on a dedicated bridge network. Publish only to host loopback, for example
+`-p 127.0.0.1:19001:9000`. Connect from the host to `127.0.0.1:19001`.
+Keep stdin private and supply the token as above. Use distinct random
+tokens and storage for every instance. Do not use host networking with
+a wildcard listener. Other peers on the container network may reach the
+internal port directly. Exclude untrusted peers and avoid exposing this
+plaintext API on LAN or public interfaces.
+
+### Supported operations
 Normal local sockets, TUI attachment, startup plugin hooks, SSH agent
 registration and live handoff are disabled for this mode. Existing CLI
 wrappers still use local IPC. Use a direct API client for TCP.
