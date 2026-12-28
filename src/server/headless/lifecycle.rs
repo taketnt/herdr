@@ -26,6 +26,13 @@ impl HeadlessServer {
         &mut self,
         params: crate::api::schema::ServerLiveHandoffParams,
     ) -> io::Result<()> {
+        if self.client_listener.is_none() {
+            self.handoff_in_progress = false;
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "TCP server does not support live handoff",
+            ));
+        }
         info!("starting live handoff");
         let import_exe = params.import_exe.as_deref().map(std::path::PathBuf::from);
         let socket_path = crate::server::handoff::handoff_socket_path();
@@ -56,7 +63,9 @@ impl HeadlessServer {
 
         self.handoff_in_progress = true;
         self.disconnect_all_clients_for_handoff();
-        let _ = reject_pending_client_connections(&self.client_listener);
+        if let Some(listener) = &self.client_listener {
+            let _ = reject_pending_client_connections(listener);
+        }
 
         let mut paused_terminal_ids = Vec::new();
         for terminal_id in pane_by_terminal.keys() {
@@ -177,7 +186,7 @@ impl HeadlessServer {
         } else {
             let _ = std::fs::remove_file(crate::api::socket_path());
         }
-        let _ = remove_socket_file_if_owned(&self.client_socket_path, &self.client_socket_identity);
+        let _ = self.cleanup_sockets();
         if let Err(err) = crate::server::handoff::wait_ready(&mut stream) {
             crate::server::handoff::cleanup_failed_import_child(&mut import_child);
             match self.wait_then_restore_public_sockets_after_failed_handoff() {
@@ -258,9 +267,9 @@ impl HeadlessServer {
         listener.set_nonblocking(ListenerNonblockingMode::Accept)?;
 
         self.api_server = Some(api_server);
-        self.client_listener = listener;
+        self.client_listener = Some(listener);
         self.client_socket_path = client_path;
-        self.client_socket_identity = client_socket_identity;
+        self.client_socket_identity = Some(client_socket_identity);
         Ok(())
     }
 
@@ -366,9 +375,10 @@ impl HeadlessServer {
 
     /// Removes socket files created by the server.
     pub(super) fn cleanup_sockets(&self) -> io::Result<()> {
-        if let Err(err) =
-            remove_socket_file_if_owned(&self.client_socket_path, &self.client_socket_identity)
-        {
+        let Some(identity) = &self.client_socket_identity else {
+            return Ok(());
+        };
+        if let Err(err) = remove_socket_file_if_owned(&self.client_socket_path, identity) {
             if err.kind() != io::ErrorKind::NotFound {
                 warn!(
                     path = %self.client_socket_path.display(),

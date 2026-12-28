@@ -7,6 +7,90 @@ Herdr exposes a local socket API for scripts and agents that need to inspect or 
 
 Most automation should start with the CLI wrappers. Use the raw socket API only when you need direct request/response control or long-lived event subscriptions.
 
+## TCP JSON API for supervisors
+
+This fork adds an opt-in foreground server for local automation. Run
+`herdr --session work tcp-server` as a child with private stdin and stdout
+pipes. Choose an explicit non-default session name. The supervisor supplies
+32 random bytes encoded as 64 ASCII hex digits followed by LF on stdin.
+Close the pipe after writing. A terminal is rejected. Generate a fresh
+secret on every launch and keep it out of arguments, logs and pane environments.
+
+Read one readiness line from stdout, for example
+`{"host":"127.0.0.1","port":49152}`. By default the listener is 127.0.0.1:0 and the OS assigns the port. Connect only
+while that child is alive. Each connection starts with the exact same
+65-byte token line followed by one ordinary JSON API request and LF.
+The server closes failed authentication attempts without a JSON response.
+The authentication deadline is three seconds. Up to 64 connections can be
+active, including subscriptions. A subscription keeps its stream open.
+Use a new connection for every other request.
+
+```python
+import json, secrets, socket, subprocess
+
+secret = secrets.token_hex(32).encode("ascii") + b"\n"
+with subprocess.Popen(["herdr", "--session", "work", "tcp-server"],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+    try:
+        child.stdin.write(secret)
+        child.stdin.close()
+        address = json.loads(child.stdout.readline())
+
+        def request(method):
+            if child.poll() is not None:
+                raise RuntimeError("server stopped")
+            with socket.create_connection(("127.0.0.1", address["port"]), 5) as conn:
+                message = {"id": method, "method": method, "params": {}}
+                conn.sendall(secret + json.dumps(message).encode() + b"\n")
+                with conn.makefile("rb") as stream:
+                    return json.loads(stream.readline())
+
+        print(request("ping"))
+        snapshot = request("session.snapshot")
+        request("server.stop")
+        child.wait(timeout=10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+```
+
+The token grants control over the entire session including shell input.
+Traffic is plaintext and the server does not authenticate itself. Use only
+on a trusted host or an isolated private container network. Never reuse an endpoint after exit.
+
+### Native and container listeners
+
+`tcp-server --listen IP:PORT` accepts a literal socket address, including
+`127.0.0.1:19000` and `[::1]:19000`. A malformed or busy address fails startup.
+Readiness reports the actual bound address. A wildcard address describes
+the listener and must never be used as a client destination.
+
+Native sessions can run independently of any container engine. For a
+Linux container, run the Linux build with `--session work tcp-server --listen 0.0.0.0:9000`
+on a dedicated bridge network. Publish only to host loopback, for example
+`-p 127.0.0.1:19001:9000`. Connect from the host to `127.0.0.1:19001`.
+Keep stdin private and supply the token as above. Use distinct random
+tokens and storage for every instance. Do not use host networking with
+a wildcard listener. Other peers on the container network may reach the
+internal port directly. Exclude untrusted peers and avoid exposing this
+plaintext API on LAN or public interfaces.
+
+### Supported operations
+Normal local sockets, TUI attachment, startup plugin hooks, SSH agent
+registration and live handoff are disabled for this mode. Existing CLI
+wrappers still use local IPC. Use a direct API client for TCP.
+State is stored under `tcp-sessions/NAME` inside Herdr's configuration
+directory. A file lock excludes another TCP server for that name.
+
+After a disconnect, subscribe again and reconcile with `session.snapshot`.
+Check terminal identity and `pane.process_info` before resuming a task.
+Use `agent.list` to compare `state_change_seq` and optional `completion_seq`
+against the pre-submit baseline for that agent. Ignore stale transitions.
+Treat `interactive_ready` as evidence of readiness only.
+Agent status may be inferred from terminal output. An idle or done event
+alone cannot confirm a particular task succeeded. Verify its result and
+avoid resending input when delivery is uncertain.
+
 ## Choose an integration layer
 
 | Layer | Use it for |

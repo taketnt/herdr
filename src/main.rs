@@ -555,6 +555,29 @@ fn main() -> io::Result<()> {
         std::process::exit(2);
     }
 
+    if args.get(1).map(String::as_str) == Some("tcp-server") {
+        if !session::explicit_session_requested() || session::active_name().is_none() {
+            return Err(std::io::Error::other(
+                "usage: herdr --session NAME tcp-server [--listen IP:PORT] (provide token on stdin)",
+            ));
+        }
+        let listen = match &args[2..] {
+            [] => std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+            [flag, address] if flag == "--listen" => address
+                .parse::<std::net::SocketAddr>()
+                .map_err(|_| std::io::Error::other("expected a literal IP:PORT for --listen"))?,
+            _ => {
+                return Err(std::io::Error::other(
+                    "usage: tcp-server [--listen IP:PORT]",
+                ))
+            }
+        };
+        if !listen.ip().is_loopback() {
+            eprintln!("warning: plaintext TCP grants full session control. Isolate this network and publish only on host loopback.");
+        }
+        session::select_tcp_storage()?;
+        return server::headless::run_server(Some(listen));
+    }
     finish_cli(cli::maybe_run(&args))?;
 
     if args.get(1).map(String::as_str) == Some("remote-api-bridge") {
@@ -567,7 +590,7 @@ fn main() -> io::Result<()> {
     }
 
     if args.get(1).map(|s| s.as_str()) == Some("server") {
-        return server::headless::run_server();
+        return server::headless::run_server(None);
     }
 
     // Hidden client mode: connect to an existing server's client socket.
@@ -616,6 +639,9 @@ fn main() -> io::Result<()> {
         println!("       herdr update [--handoff]");
         println!("       herdr channel set <stable|preview>");
         println!("       herdr machine <subcommand> ...");
+        println!(
+            "       herdr --session NAME tcp-server [--listen IP:PORT]  (API only, token on stdin)"
+        );
         println!("       herdr server stop");
         println!("       herdr server reload-config");
         println!("       herdr api <subcommand> ...");

@@ -197,9 +197,9 @@ pub struct HeadlessServer {
     #[cfg_attr(windows, allow(dead_code))]
     api_server: Option<api::ServerHandle>,
     #[cfg(unix)]
-    client_listener: LocalListener,
+    client_listener: Option<LocalListener>,
     client_socket_path: PathBuf,
-    client_socket_identity: SocketFileIdentity,
+    client_socket_identity: Option<SocketFileIdentity>,
     clients: HashMap<u64, ClientConnection>,
     native_graphics: native_graphics::NativeGraphics,
     interactive_input_deadlines: HashMap<crate::layout::PaneId, Instant>,
@@ -326,21 +326,32 @@ impl HeadlessServer {
     ) -> io::Result<Self> {
         let should_quit = server_stop.flag().clone();
         let client_path = client_socket_path();
-        prepare_socket_path(&client_path)?;
+        let (listener, client_socket_identity) = if crate::session::tcp_only() {
+            (None, None)
+        } else {
+            prepare_socket_path(&client_path)?;
 
-        let listener = bind_local_listener(&client_path)?;
-        restrict_socket_permissions(&client_path)?;
-        let client_socket_identity = socket_file_identity(&client_path)?;
-        info!(path = %client_path.display(), "client protocol socket listening");
+            let listener = bind_local_listener(&client_path)?;
+            restrict_socket_permissions(&client_path)?;
+            let client_socket_identity = socket_file_identity(&client_path)?;
+            info!(path = %client_path.display(), "client protocol socket listening");
 
-        // Set non-blocking on Unix so we can poll it from the event loop.
-        #[cfg(unix)]
-        listener.set_nonblocking(ListenerNonblockingMode::Accept)?;
+            // Set non-blocking on Unix so we can poll it from the event loop.
+            #[cfg(unix)]
+            listener.set_nonblocking(ListenerNonblockingMode::Accept)?;
 
+            (Some(listener), Some(client_socket_identity))
+        };
         // Channel for server events from client threads.
         let (server_event_tx, server_event_rx) = mpsc::channel(64);
         #[cfg(windows)]
-        spawn_windows_client_accept_thread(listener, should_quit.clone(), server_event_tx.clone())?;
+        if let Some(listener) = listener {
+            spawn_windows_client_accept_thread(
+                listener,
+                should_quit.clone(),
+                server_event_tx.clone(),
+            )?;
+        }
 
         let server_keybindings = app_keybindings(&app);
         let headless_size = app.state.headless_size;
@@ -1043,11 +1054,14 @@ impl HeadlessServer {
     /// Accepts pending client connections from the non-blocking listener.
     #[cfg(unix)]
     fn accept_client_connections(&mut self) -> io::Result<()> {
+        let Some(listener) = self.client_listener.as_ref() else {
+            return Ok(());
+        };
         if self.handoff_in_progress {
-            return reject_pending_client_connections(&self.client_listener);
+            return reject_pending_client_connections(listener);
         }
         accept_pending_client_connections(
-            &self.client_listener,
+            listener,
             &mut self.next_client_id,
             &self.should_quit,
             &self.server_event_tx,

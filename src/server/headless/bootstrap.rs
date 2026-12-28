@@ -1,11 +1,12 @@
 use super::*;
 
 /// Run the headless server. This is the entry point called from main.rs.
-pub fn run_server() -> io::Result<()> {
+pub fn run_server(listen: Option<std::net::SocketAddr>) -> io::Result<()> {
     let launcher_warning = crate::platform::leave_launcher_job();
     crate::platform::ignore_server_hangup();
     let args: Vec<String> = std::env::args().collect();
-    let handoff_import = args.get(2).map(String::as_str) == Some("--handoff-import");
+    let handoff_import =
+        listen.is_none() && args.get(2).map(String::as_str) == Some("--handoff-import");
     let process_context = crate::platform::prepare_server_process(handoff_import);
     init_logging();
     if let Some(warning) = launcher_warning {
@@ -41,20 +42,33 @@ pub fn run_server() -> io::Result<()> {
     let server_stop = crate::server::shutdown::ServerStop::default();
 
     // Start the JSON API socket server.
-    let _api_server = match api::start_server_with_stop_control(
-        api_tx.clone(),
-        event_hub.clone(),
-        server_stop.clone(),
-    ) {
-        Ok(server) => server,
-        Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
-            eprintln!("error: herdr server is already running");
-            eprintln!("api socket: {}", api::socket_path().display());
-            std::process::exit(1);
-        }
-        Err(err) => return Err(err),
-    };
+    let (api_server, tcp) = if let Some(address) = listen {
+        (
+            None,
+            Some(api::tcp::start(
+                address,
+                api_tx.clone(),
+                event_hub.clone(),
+                server_stop.clone(),
+            )?),
+        )
+    } else {
+        let local = match api::start_server_with_stop_control(
+            api_tx.clone(),
+            event_hub.clone(),
+            server_stop.clone(),
+        ) {
+            Ok(server) => server,
+            Err(err) if err.kind() == io::ErrorKind::AddrInUse => {
+                eprintln!("error: herdr server is already running");
+                eprintln!("api socket: {}", api::socket_path().display());
+                std::process::exit(1);
+            }
+            Err(err) => return Err(err),
+        };
 
+        (Some(local), None)
+    };
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -76,7 +90,7 @@ pub fn run_server() -> io::Result<()> {
             app,
             &loaded_config.diagnostics,
             Some(api_tx.clone()),
-            Some(_api_server),
+            api_server,
             server_stop,
         ) {
             Ok(server) => server,
@@ -88,13 +102,24 @@ pub fn run_server() -> io::Result<()> {
             Err(err) => return Err(err),
         };
 
-        info!(
-            api_socket = %api::socket_path().display(),
-            client_socket = %client_socket_path().display(),
-            "herdr server started"
-        );
-        print_ready_message(&api::socket_path(), &client_socket_path());
-        server.app.run_plugin_startup_hooks();
+        if let Some(tcp) = &tcp {
+            use std::io::Write;
+            let mut out = io::stdout().lock();
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({"host":tcp.address.ip(),"port":tcp.address.port()})
+            )?;
+            out.flush()?;
+        } else {
+            info!(
+                api_socket = %api::socket_path().display(),
+                client_socket = %client_socket_path().display(),
+                "herdr server started"
+            );
+            print_ready_message(&api::socket_path(), &client_socket_path());
+            server.app.run_plugin_startup_hooks();
+        }
 
         server.run().await
     });
