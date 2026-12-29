@@ -74,6 +74,19 @@ pub(crate) fn observation(tcp: bool, method: &str) -> bool {
         ))
 }
 
+/// Agents keep reporting their own state whoever holds input. These methods
+/// never write to a terminal. Local socket only.
+pub(crate) fn local_report(tcp: bool, method: &str) -> bool {
+    !tcp && matches!(
+        method,
+        "pane.report_agent"
+            | "pane.report_agent_session"
+            | "pane.report_metadata"
+            | "pane.release_agent"
+            | "workspace.report_metadata"
+    )
+}
+
 impl Owner {
     pub(crate) fn json(self) -> serde_json::Value {
         serde_json::json!({"type":"input_control", "generation":self.generation,
@@ -201,6 +214,27 @@ mod tests {
             ] {
                 assert!(!observation(tcp, name));
             }
+        }
+    }
+
+    #[test]
+    fn only_local_agent_reports_bypass_input_ownership() {
+        for method in [
+            "pane.report_agent",
+            "pane.report_agent_session",
+            "pane.report_metadata",
+            "pane.release_agent",
+            "workspace.report_metadata",
+        ] {
+            assert!(local_report(false, method));
+            assert!(!local_report(true, method));
+        }
+        for method in [
+            "pane.clear_agent_authority",
+            "pane.send_input",
+            "agent.prompt",
+        ] {
+            assert!(!local_report(false, method));
         }
     }
 

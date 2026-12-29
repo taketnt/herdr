@@ -123,6 +123,16 @@ class LoopbackTests(unittest.TestCase):
         self.assertEqual(local("control.status"), auto)
         local("pane.send_input", "local_control", pane_id=pane["pane_id"], text="blocked")
         local("control.set", "stale_control", generation=old, owner="manual")
+        # Agents keep reporting while the supervisor holds input. TCP cannot.
+        report = dict(pane_id=pane["pane_id"], source="custom:probe", agent="probe")
+        for state in ("working", "idle"):
+            local("pane.report_agent", state=state, **report)
+            self.assertEqual(self.call("agent.list")["agents"][0]["agent_status"], state)
+        local("pane.report_agent_session", pane_id=pane["pane_id"], source="herdr:claude",
+              agent="claude", agent_session_id="probe-1")
+        with self.connect("pane.report_agent", state="working", **report) as stream:
+            self.assertEqual(json.loads(stream.readline())["error"]["code"], "local_control")
+        local("pane.release_agent", **report)
         with self.connect("control.prompt", generation=old, target=pane["pane_id"], text="blocked") as stream:
             self.assertEqual(json.loads(stream.readline())["error"]["code"], "local_control")
         returned = local("control.set", generation=old + 1, owner="manual")
