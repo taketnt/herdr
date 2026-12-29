@@ -508,6 +508,37 @@ fn finish_cli(outcome: io::Result<cli::CommandOutcome>) -> io::Result<()> {
     }
 }
 
+fn parse_tcp_options(args: &[String]) -> std::io::Result<(bool, std::net::SocketAddr)> {
+    let with_local = args.first().is_some_and(|arg| arg == "--with-local");
+    let listen = match &args[usize::from(with_local)..] {
+        [] => std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+        [flag, address] if flag == "--listen" => address
+            .parse()
+            .map_err(|_| std::io::Error::other("expected a literal IP:PORT for --listen"))?,
+        _ => {
+            return Err(std::io::Error::other(
+                "usage: tcp-server [--with-local] [--listen IP:PORT]",
+            ))
+        }
+    };
+    Ok((with_local, listen))
+}
+
+#[test]
+fn shared_listener_requires_explicit_opt_in() {
+    assert_eq!(
+        parse_tcp_options(&[]).unwrap(),
+        (false, ([127, 0, 0, 1], 0).into())
+    );
+    let local = String::from("--with-local");
+    assert!(parse_tcp_options(std::slice::from_ref(&local)).unwrap().0);
+    assert!(parse_tcp_options(&[local.clone(), local.clone()]).is_err());
+    assert_eq!(
+        parse_tcp_options(&[local, "--listen".into(), "[::1]:9010".into()]).unwrap(),
+        (true, "[::1]:9010".parse().unwrap())
+    );
+}
+
 fn main() -> io::Result<()> {
     let raw_args: Vec<String> = match args_as_utf8(std::env::args_os()) {
         Ok(args) => args,
@@ -558,24 +589,16 @@ fn main() -> io::Result<()> {
     if args.get(1).map(String::as_str) == Some("tcp-server") {
         if !session::explicit_session_requested() || session::active_name().is_none() {
             return Err(std::io::Error::other(
-                "usage: herdr --session NAME tcp-server [--listen IP:PORT] (provide token on stdin)",
+                "usage: herdr --session NAME tcp-server [--with-local] [--listen IP:PORT] (provide token on stdin)",
             ));
         }
-        let listen = match &args[2..] {
-            [] => std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
-            [flag, address] if flag == "--listen" => address
-                .parse::<std::net::SocketAddr>()
-                .map_err(|_| std::io::Error::other("expected a literal IP:PORT for --listen"))?,
-            _ => {
-                return Err(std::io::Error::other(
-                    "usage: tcp-server [--listen IP:PORT]",
-                ))
-            }
-        };
+        let (with_local, listen) = parse_tcp_options(&args[2..])?;
         if !listen.ip().is_loopback() {
-            eprintln!("warning: plaintext TCP grants full session control. Isolate this network and publish only on host loopback.");
+            eprintln!("warning: plaintext TCP exposes session data and grants full control in TCP-only mode. Isolate this network and publish only on host loopback.");
         }
-        session::select_tcp_storage()?;
+        if !with_local {
+            session::select_tcp_storage()?;
+        }
         return server::headless::run_server(Some(listen));
     }
     finish_cli(cli::maybe_run(&args))?;
@@ -640,7 +663,7 @@ fn main() -> io::Result<()> {
         println!("       herdr channel set <stable|preview>");
         println!("       herdr machine <subcommand> ...");
         println!(
-            "       herdr --session NAME tcp-server [--listen IP:PORT]  (API only, token on stdin)"
+            "       herdr --session NAME tcp-server [--with-local] [--listen IP:PORT]  (token on stdin)"
         );
         println!("       herdr server stop");
         println!("       herdr server reload-config");

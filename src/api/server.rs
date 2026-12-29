@@ -331,6 +331,31 @@ fn handle_connection(
     )
 }
 
+fn shared_tcp_method(method: &str) -> bool {
+    matches!(
+        method,
+        "ping"
+            | "session.snapshot"
+            | "events.subscribe"
+            | "pane.process_info"
+            | "agent.list"
+            | "pane.list"
+    )
+}
+
+#[test]
+fn shared_tcp_denies_mutations_and_unknown_methods() {
+    for name in [
+        "agent.prompt",
+        "pane.send_input",
+        "server.stop",
+        "future.method",
+    ] {
+        assert!(!shared_tcp_method(name));
+    }
+    assert!(shared_tcp_method("session.snapshot"));
+}
+
 fn handle_connection_with_stop(
     mut stream: impl ApiStream,
     api_tx: &ApiRequestSender,
@@ -384,6 +409,18 @@ fn handle_connection_with_stop(
 
     let request_id = request.id.clone();
     let method = api_method_name(&request.method);
+    // Shared sessions have a writable local client. Fail closed on new TCP methods.
+    if stream.observation_only() && !shared_tcp_method(method) {
+        let response = ErrorResponse {
+            id: request_id,
+            error: ErrorBody {
+                code: "local_control".into(),
+                message: "Shared sessions reserve input for local clients".into(),
+            },
+        };
+        write_json_line_allow_disconnect(&mut stream, &response)?;
+        return Ok(());
+    }
     let changes_ui = request_changes_ui(&request);
     crate::logging::api_request_started(&request_id, method, changes_ui);
 
