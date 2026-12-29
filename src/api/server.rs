@@ -331,31 +331,6 @@ fn handle_connection(
     )
 }
 
-fn shared_tcp_method(method: &str) -> bool {
-    matches!(
-        method,
-        "ping"
-            | "session.snapshot"
-            | "events.subscribe"
-            | "pane.process_info"
-            | "agent.list"
-            | "pane.list"
-    )
-}
-
-#[test]
-fn shared_tcp_denies_mutations_and_unknown_methods() {
-    for name in [
-        "agent.prompt",
-        "pane.send_input",
-        "server.stop",
-        "future.method",
-    ] {
-        assert!(!shared_tcp_method(name));
-    }
-    assert!(shared_tcp_method("session.snapshot"));
-}
-
 fn handle_connection_with_stop(
     mut stream: impl ApiStream,
     api_tx: &ApiRequestSender,
@@ -428,7 +403,7 @@ fn handle_connection_with_stop(
     let method = api_method_name(&request.method);
     // Only a generation-fenced prompt can write over TCP. No wait parameter
     // is forwarded. The guard covers the app reply, not a long-lived subscription.
-    let _input = if shared && !shared_tcp_method(method) {
+    let _input = if shared && !crate::input_control::observation(tcp, method) {
         match crate::input_control::lease() {
             Ok(state) if state.allows(tcp, method, prompt_generation) => Some(state),
             _ => {

@@ -1859,24 +1859,69 @@ impl HeadlessServer {
             .is_some_and(|client| matches!(client.mode, ClientConnectionMode::TerminalPending))
     }
 
+    fn needs_manual_control(event: &ServerEvent) -> bool {
+        match event {
+            ServerEvent::ClientObserveTerminal { .. }
+            | ServerEvent::ClientResize { .. }
+            | ServerEvent::ClientShellResize { .. }
+            | ServerEvent::ClientDetach { .. }
+            | ServerEvent::GraphicsTransmissionStarted { .. }
+            | ServerEvent::GraphicsTransmissionResult { .. }
+            | ServerEvent::ClientShellPresentationSync { .. }
+            | ServerEvent::ClientShellEndpointRequestError { .. } => false,
+            ServerEvent::ClientShellEndpointRequest { request, .. } => {
+                !matches!(
+                    &request.method,
+                    api::schema::Method::ClientShellSurfaceSet(_)
+                ) && !crate::input_control::observation(
+                    false,
+                    api::api_method_name(&request.method),
+                )
+            }
+            _ => Self::ignore_client_event_during_handoff(event),
+        }
+    }
+
     /// Handles a server event. Returns true if the event requires a re-render.
     fn handle_server_event(&mut self, ev: ServerEvent) -> bool {
-        // Keep render connections and cleanup alive, but gate input, paste,
-        // mouse, shell RPCs and future event kinds by default.
-        let _local_input = if crate::input_control::shared()
-            && Self::ignore_client_event_during_handoff(&ev)
-            && !matches!(
-                &ev,
-                ServerEvent::ClientResize { .. }
-                    | ServerEvent::ClientShellResize { .. }
-                    | ServerEvent::ClientDetach { .. }
-                    | ServerEvent::GraphicsTransmissionStarted { .. }
-                    | ServerEvent::GraphicsTransmissionResult { .. }
-                    | ServerEvent::ClientShellPresentationSync { .. }
-            ) {
+        let _local_input = if crate::input_control::shared() && Self::needs_manual_control(&ev) {
             match crate::input_control::lease() {
                 Ok(lease) if !lease.automatic => Some(lease),
-                _ => return false,
+                _ => {
+                    match ev {
+                        ServerEvent::ClientShellEndpointRequest {
+                            client_id,
+                            boot_id,
+                            request,
+                        } => {
+                            let response = crate::server::client_commands::error_message(
+                                boot_id,
+                                request.id,
+                                "local_control",
+                                "Manual input control required",
+                            );
+                            self.send_to_client(client_id, response);
+                        }
+                        ServerEvent::ClientAttachTerminal { client_id, .. }
+                        | ServerEvent::ClientControlTerminal { client_id, .. }
+                            if self.client_is_pending_terminal_mode(client_id) =>
+                        {
+                            self.send_to_client(
+                                client_id,
+                                ServerMessage::ServerShutdown {
+                                    reason: Some(
+                                        "Manual input control required. Connect as an observer."
+                                            .into(),
+                                    ),
+                                },
+                            );
+                            self.remove_client_and_resize_if_needed(client_id);
+                            return true;
+                        }
+                        _ => {}
+                    }
+                    return false;
+                }
             }
         } else {
             None
@@ -3504,3 +3549,27 @@ fn server_config_diagnostic_summaries(diagnostics: &[String]) -> (Option<String>
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod shared_view_tests {
+    use super::*;
+
+    #[test]
+    fn viewing_does_not_require_taking_control() {
+        assert!(!HeadlessServer::needs_manual_control(
+            &ServerEvent::ClientObserveTerminal {
+                client_id: 1,
+                target: "w1:p1".into(),
+            }
+        ));
+        for takeover in [false, true] {
+            assert!(HeadlessServer::needs_manual_control(
+                &ServerEvent::ClientControlTerminal {
+                    client_id: 1,
+                    target: "w1:p1".into(),
+                    takeover,
+                }
+            ));
+        }
+    }
+}

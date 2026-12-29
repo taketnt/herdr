@@ -46,8 +46,32 @@ fn switch(lock: &RwLock<Owner>, expected: u64, automatic: bool) -> Result<Owner,
     Ok(*state)
 }
 
-pub(crate) fn transfer(expected: u64, automatic: bool) -> Result<Owner, &'static str> {
-    switch(SHARED.get().ok_or("not_shared")?, expected, automatic)
+/// Local viewers may inspect the running session without acquiring an input lease.
+/// Keep the remote supervisor's narrower read surface independent.
+pub(crate) fn observation(tcp: bool, method: &str) -> bool {
+    matches!(
+        method,
+        "ping"
+            | "session.snapshot"
+            | "events.subscribe"
+            | "pane.process_info"
+            | "agent.list"
+            | "pane.list"
+    ) || (!tcp
+        && matches!(
+            method,
+            "workspace.list"
+                | "workspace.get"
+                | "tab.list"
+                | "tab.get"
+                | "agent.get"
+                | "agent.read"
+                | "pane.get"
+                | "pane.read"
+                | "events.wait"
+                | "agent.wait"
+                | "pane.wait_for_output"
+        ))
 }
 
 impl Owner {
@@ -72,6 +96,13 @@ pub(crate) enum Action {
 }
 
 pub(crate) fn decode(line: &str, tcp: bool) -> Action {
+    match SHARED.get() {
+        Some(lock) => decode_shared(lock, line, tcp),
+        None => Action::Pass,
+    }
+}
+
+fn decode_shared(lock: &RwLock<Owner>, line: &str, tcp: bool) -> Action {
     use serde_json::{json, Value};
     let Ok(request) = serde_json::from_str::<Value>(line) else {
         return Action::Pass;
@@ -82,11 +113,14 @@ pub(crate) fn decode(line: &str, tcp: bool) -> Action {
     let params = &request["params"];
     let generation = params["generation"].as_u64();
     let result = match request["method"].as_str() {
-        Some("control.status") => lease().map(|state| *state),
+        Some("control.status") => lock
+            .try_read()
+            .map(|state| *state)
+            .map_err(|_| "control_busy"),
         Some("control.set") if tcp => Err("local_only"),
         Some("control.set") => match (generation, params["owner"].as_str()) {
             (Some(g), Some(owner @ ("manual" | "automation"))) => {
-                transfer(g, owner == "automation")
+                switch(lock, g, owner == "automation")
             }
             _ => Err("invalid_control"),
         },
@@ -114,15 +148,18 @@ pub(crate) fn decode(line: &str, tcp: bool) -> Action {
 #[test]
 fn local_transfer_fences_tcp_and_local_writes() {
     use serde_json::json;
-    enable();
-    assert!(shared());
-    let initial = *lease().unwrap();
+    let initial = Owner {
+        automatic: false,
+        generation: 7,
+    };
+    let lock = RwLock::new(initial);
+    let decode = |line: &str, tcp| decode_shared(&lock, line, tcp);
     assert!(!initial.automatic);
     assert!(initial.allows(false, "pane.send_input", None));
     let cmd = json!({"id":"x","method":"control.set","params":{"generation":initial.generation,"owner":"automation"}}).to_string();
     assert!(matches!(decode(&cmd,true), Action::Reply(v) if v["error"]["code"]=="local_only"));
     assert!(matches!(decode(&cmd,false), Action::Reply(v) if v["result"]["owner"]=="automation"));
-    let auto = *lease().unwrap();
+    let auto = *lock.read().unwrap();
     assert!(!auto.allows(false, "pane.send_input", None));
     assert!(!auto.allows(true, "agent.prompt", None));
     assert!(!auto.allows(true, "agent.prompt", Some(initial.generation)));
@@ -134,13 +171,39 @@ fn local_transfer_fences_tcp_and_local_writes() {
     assert!(v["params"].get("wait").is_none());
     assert!(auto.allows(true, v["method"].as_str().unwrap(), Some(g)));
     assert!(!auto.allows(true, "pane.send_input", Some(g)));
-    let manual = transfer(g, false).unwrap();
+    let manual = switch(&lock, g, false).unwrap();
     assert!(!manual.allows(true, "agent.prompt", Some(g)));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_viewers_never_grant_remote_reads_or_input() {
+        for method in [
+            "workspace.list",
+            "tab.get",
+            "pane.read",
+            "agent.read",
+            "events.wait",
+        ] {
+            assert!(observation(false, method));
+            assert!(!observation(true, method));
+        }
+        for tcp in [true, false] {
+            assert!(observation(tcp, "session.snapshot"));
+            for name in [
+                "agent.prompt",
+                "pane.send_input",
+                "server.stop",
+                "future.method",
+                "pane.close",
+            ] {
+                assert!(!observation(tcp, name));
+            }
+        }
+    }
+
     #[test]
     fn no_transfer_during_input_or_replay_after_round_trip() {
         let lock = RwLock::new(Owner {

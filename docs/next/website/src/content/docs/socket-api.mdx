@@ -123,6 +123,12 @@ owner and generation. TCP always permits ping, snapshots, event subscription,
 pane list, process info and agent list. In automation mode, local input
 is suppressed and TCP additionally accepts `control.prompt` with the current
 generation, target pane ID and text. This is a non-waiting agent prompt.
+Local viewers may connect using terminal observe, inspect workspaces,
+tabs, agents and panes, read output, or wait for changes without claiming
+input. Local observation does not increment the generation or prevent a
+transfer. A pending terminal control connection can be refused while
+automation owns input. Reconnect as an observer for read-only access.
+The extra local read methods are unavailable over TCP.
 Unversioned TCP writes are refused even in automation mode. Reconcile
 task and agent identity after a manual turn before resuming automation.
 These are fork-specific JSON extensions, outside the published OpenRPC schema.

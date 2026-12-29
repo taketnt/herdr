@@ -115,6 +115,12 @@ class LoopbackTests(unittest.TestCase):
         auto = local("control.set", generation=old, owner="automation")
         self.assertEqual(auto["generation"], old + 1)
         self.assertEqual(auto, self.call("control.status"))
+        # Local observation remains available while the supervisor holds input.
+        local("workspace.list")
+        local("pane.read", pane_id=pane["pane_id"], source="recent")
+        with self.connect("pane.read", pane_id=pane["pane_id"], source="recent") as stream:
+            self.assertEqual(json.loads(stream.readline())["error"]["code"], "local_control")
+        self.assertEqual(local("control.status"), auto)
         local("pane.send_input", "local_control", pane_id=pane["pane_id"], text="blocked")
         local("control.set", "stale_control", generation=old, owner="manual")
         with self.connect("control.prompt", generation=old, target=pane["pane_id"], text="blocked") as stream:
