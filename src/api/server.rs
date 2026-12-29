@@ -331,31 +331,6 @@ fn handle_connection(
     )
 }
 
-fn shared_tcp_method(method: &str) -> bool {
-    matches!(
-        method,
-        "ping"
-            | "session.snapshot"
-            | "events.subscribe"
-            | "pane.process_info"
-            | "agent.list"
-            | "pane.list"
-    )
-}
-
-#[test]
-fn shared_tcp_denies_mutations_and_unknown_methods() {
-    for name in [
-        "agent.prompt",
-        "pane.send_input",
-        "server.stop",
-        "future.method",
-    ] {
-        assert!(!shared_tcp_method(name));
-    }
-    assert!(shared_tcp_method("session.snapshot"));
-}
-
 fn handle_connection_with_stop(
     mut stream: impl ApiStream,
     api_tx: &ApiRequestSender,
@@ -378,6 +353,23 @@ fn handle_connection_with_stop(
         return Ok(());
     }
 
+    let tcp = stream.is_tcp();
+    let shared = crate::input_control::shared();
+    let rewritten;
+    let (line, prompt_generation) = if shared {
+        match crate::input_control::decode(line, tcp) {
+            crate::input_control::Action::Reply(response) => {
+                return write_json_line_allow_disconnect(&mut stream, &response);
+            }
+            crate::input_control::Action::Prompt(text, generation) => {
+                rewritten = text;
+                (rewritten.as_str(), Some(generation))
+            }
+            crate::input_control::Action::Pass => (line, None),
+        }
+    } else {
+        (line, None)
+    };
     let request = match serde_json::from_str::<Request>(line) {
         Ok(request) => request,
         Err(request_error) => {
@@ -409,17 +401,36 @@ fn handle_connection_with_stop(
 
     let request_id = request.id.clone();
     let method = api_method_name(&request.method);
-    // Shared sessions have a writable local client. Fail closed on new TCP methods.
-    if stream.observation_only() && !shared_tcp_method(method) {
-        let response = ErrorResponse {
-            id: request_id,
-            error: ErrorBody {
-                code: "local_control".into(),
-                message: "Shared sessions reserve input for local clients".into(),
-            },
+    // Only a generation-fenced prompt can write over TCP. No wait parameter
+    // is forwarded. The guard covers the app reply, not a long-lived subscription.
+    let _input = if shared && !crate::input_control::observation(tcp, method) {
+        match crate::input_control::lease() {
+            Ok(state) if state.allows(tcp, method, prompt_generation) => Some(state),
+            _ => {
+                return write_json_line_allow_disconnect(
+                    &mut stream,
+                    &ErrorResponse {
+                        id: request_id,
+                        error: ErrorBody {
+                            code: "local_control".into(),
+                            message: "Input owner or generation mismatch".into(),
+                        },
+                    },
+                )
+            }
+        }
+    } else {
+        None
+    };
+    if shared && method == "ping" {
+        let mut response = serde_json::json!({"id":request_id,"result":{
+            "type":"pong","version":crate::build_info::version(),
+            "protocol":crate::protocol::PROTOCOL_VERSION,"capabilities":capabilities}});
+        response["result"]["input_control"] = match crate::input_control::lease() {
+            Ok(owner) => owner.json(),
+            Err(_) => serde_json::Value::Null,
         };
-        write_json_line_allow_disconnect(&mut stream, &response)?;
-        return Ok(());
+        return write_json_line_allow_disconnect(&mut stream, &response);
     }
     let changes_ui = request_changes_ui(&request);
     crate::logging::api_request_started(&request_id, method, changes_ui);

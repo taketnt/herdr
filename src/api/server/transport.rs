@@ -7,7 +7,7 @@ use interprocess::local_socket::traits::Stream as _;
 
 /// Both transports enter the same JSON, subscription and wait handlers.
 pub(crate) trait ApiStream: Write {
-    fn observation_only(&self) -> bool {
+    fn is_tcp(&self) -> bool {
         false
     }
     fn peer_description(&self) -> Option<String>;
@@ -36,8 +36,8 @@ impl ApiStream for LocalStream {
 }
 
 impl ApiStream for TcpStream {
-    fn observation_only(&self) -> bool {
-        !crate::session::tcp_only()
+    fn is_tcp(&self) -> bool {
+        true
     }
     fn peer_description(&self) -> Option<String> {
         self.peer_addr().ok().map(|addr| format!("tcp {addr}"))

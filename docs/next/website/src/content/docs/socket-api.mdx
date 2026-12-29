@@ -94,14 +94,44 @@ import a TCP-only session. Default local and TCP-only modes are unchanged.
 Point Roamgate's `--socket-path` at that session's `herdr.sock` and
 `--client-socket-path` at its `herdr-client.sock`. Run the gateway on the
 same host or inside the same Linux VM with private access to those sockets.
-Require authenticated gateway access. Local clients have full control.
-
-Set A2A input control to manual before connecting. TCP is observation-only
-for the entire shared process lifetime. It allows `ping`, `session.snapshot`,
-`events.subscribe`, `pane.process_info`, `agent.list` and `pane.list`.
-Other recognized operations return `local_control`. Stop via the local API.
-Disconnecting a viewer does not transfer control. Live handback is unsupported.
+Only trusted local clients may access the sockets. Require gateway authentication.
 The TCP stream still exposes sensitive state and requires network isolation.
+
+The initial owner is `manual`. Use the local operator script with the control
+socket path. Replace GENERATION with the integer from the latest successful
+status read. A change applies to the entire session, including all panes.
+
+```sh
+python3 scripts/input_control.py --socket-path "$SOCKET" status
+python3 scripts/input_control.py --socket-path "$SOCKET" automation --generation GENERATION
+# Check status again before requesting manual control.
+python3 scripts/input_control.py --socket-path "$SOCKET" status
+python3 scripts/input_control.py --socket-path "$SOCKET" manual --generation GENERATION
+```
+
+Wait for confirmation before typing. Neither closing a viewer nor losing
+a connection returns ownership. Switching gates new input and does not
+cancel work already submitted. Long-running local operations can hold
+the lease. On `control_busy`, `stale_control` or timeout, inspect status
+again before issuing a new command. Stop via the local API in manual mode.
+
+The fork exposes `control.status` on both transports. The local socket
+alone accepts `control.set` with `owner` and current `generation`. A change
+increments the generation. Same-owner requests at the current generation
+are idempotent. The shared ping includes `input_control` with the same
+owner and generation. TCP always permits ping, snapshots, event subscription,
+pane list, process info and agent list. In automation mode, local input
+is suppressed and TCP additionally accepts `control.prompt` with the current
+generation, target pane ID and text. This is a non-waiting agent prompt.
+Local viewers may connect using terminal observe, inspect workspaces,
+tabs, agents and panes, read output, or wait for changes without claiming
+input. Local observation does not increment the generation or prevent a
+transfer. A pending terminal control connection can be refused while
+automation owns input. Reconnect as an observer for read-only access.
+The extra local read methods are unavailable over TCP.
+Unversioned TCP writes are refused even in automation mode. Reconcile
+task and agent identity after a manual turn before resuming automation.
+These are fork-specific JSON extensions, outside the published OpenRPC schema.
 
 ### Supervisor recovery
 
