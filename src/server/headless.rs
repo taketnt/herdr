@@ -1861,6 +1861,26 @@ impl HeadlessServer {
 
     /// Handles a server event. Returns true if the event requires a re-render.
     fn handle_server_event(&mut self, ev: ServerEvent) -> bool {
+        // Keep render connections and cleanup alive, but gate input, paste,
+        // mouse, shell RPCs and future event kinds by default.
+        let _local_input = if crate::input_control::shared()
+            && Self::ignore_client_event_during_handoff(&ev)
+            && !matches!(
+                &ev,
+                ServerEvent::ClientResize { .. }
+                    | ServerEvent::ClientShellResize { .. }
+                    | ServerEvent::ClientDetach { .. }
+                    | ServerEvent::GraphicsTransmissionStarted { .. }
+                    | ServerEvent::GraphicsTransmissionResult { .. }
+                    | ServerEvent::ClientShellPresentationSync { .. }
+            ) {
+            match crate::input_control::lease() {
+                Ok(lease) if !lease.automatic => Some(lease),
+                _ => return false,
+            }
+        } else {
+            None
+        };
         if self.handoff_in_progress && Self::ignore_client_event_during_handoff(&ev) {
             return false;
         }

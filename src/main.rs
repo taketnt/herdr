@@ -26,6 +26,7 @@ mod events;
 use ghostty_vt as ghostty;
 mod handoff_runtime;
 mod input;
+mod input_control;
 mod integration;
 mod ipc;
 mod kitty_graphics;
@@ -596,7 +597,9 @@ fn main() -> io::Result<()> {
         if !listen.ip().is_loopback() {
             eprintln!("warning: plaintext TCP exposes session data and grants full control in TCP-only mode. Isolate this network and publish only on host loopback.");
         }
-        if !with_local {
+        if with_local {
+            input_control::enable();
+        } else {
             session::select_tcp_storage()?;
         }
         return server::headless::run_server(Some(listen));

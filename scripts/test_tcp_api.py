@@ -87,14 +87,18 @@ class LoopbackTests(unittest.TestCase):
         render = control.with_name("herdr-client.sock")
         self.assertTrue(render.is_socket())
 
-        def local(method, **params):
+        def local(method, expected_error=None, **params):
             with socket.socket(socket.AF_UNIX) as sock:
                 sock.settimeout(5)
                 sock.connect(str(control))
                 data = json.dumps(dict(id="local", method=method, params=params))
                 sock.sendall(data.encode() + b"\n")
                 with sock.makefile("rb") as stream:
-                    return json.loads(stream.readline())["result"]
+                    reply = json.loads(stream.readline())
+                    if expected_error:
+                        self.assertEqual(reply["error"]["code"], expected_error)
+                        return None
+                    return reply["result"]
 
         pane = local("workspace.create", cwd=str(self.root))["root_pane"]
         snapshot = self.call("session.snapshot")["snapshot"]
@@ -102,6 +106,23 @@ class LoopbackTests(unittest.TestCase):
         with self.connect("pane.send_input", pane_id=pane["pane_id"], text="blocked") as stream:
             self.assertEqual(json.loads(stream.readline())["error"]["code"], "local_control")
         self.assertEqual(self.call("ping")["type"], "pong")
+        manual = local("control.status")
+        self.assertEqual(manual["owner"], "manual")
+        self.assertEqual(manual, self.call("ping")["input_control"])
+        old = manual["generation"]
+        with self.connect("control.set", generation=old, owner="automation") as stream:
+            self.assertEqual(json.loads(stream.readline())["error"]["code"], "local_only")
+        auto = local("control.set", generation=old, owner="automation")
+        self.assertEqual(auto["generation"], old + 1)
+        self.assertEqual(auto, self.call("control.status"))
+        local("pane.send_input", "local_control", pane_id=pane["pane_id"], text="blocked")
+        local("control.set", "stale_control", generation=old, owner="manual")
+        with self.connect("control.prompt", generation=old, target=pane["pane_id"], text="blocked") as stream:
+            self.assertEqual(json.loads(stream.readline())["error"]["code"], "local_control")
+        returned = local("control.set", generation=old + 1, owner="manual")
+        self.assertEqual(returned["generation"], old + 2)
+        self.assertEqual(returned["owner"], "manual")
+        self.assertIn(pane["terminal_id"], [p["terminal_id"] for p in self.call("session.snapshot")["snapshot"]["panes"]])
         local("server.stop")
         self.assertEqual(proc.wait(timeout=10), 0)
 
