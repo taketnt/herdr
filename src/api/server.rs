@@ -403,7 +403,10 @@ fn handle_connection_with_stop(
     let method = api_method_name(&request.method);
     // Only a generation-fenced prompt can write over TCP. No wait parameter
     // is forwarded. The guard covers the app reply, not a long-lived subscription.
-    let _input = if shared && !crate::input_control::observation(tcp, method) {
+    let _input = if shared
+        && !crate::input_control::observation(tcp, method)
+        && !crate::input_control::local_report(tcp, method)
+    {
         match crate::input_control::lease() {
             Ok(state) if state.allows(tcp, method, prompt_generation) => Some(state),
             _ => {

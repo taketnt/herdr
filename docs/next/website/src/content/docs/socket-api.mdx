@@ -129,6 +129,8 @@ input. Local observation does not increment the generation or prevent a
 transfer. A pending terminal control connection can be refused while
 automation owns input. Reconnect as an observer for read-only access.
 The extra local read methods are unavailable over TCP.
+Local agent state, session, metadata and release reports are accepted
+in both modes, so integrations stay current during automation.
 Unversioned TCP writes are refused even in automation mode. Reconcile
 task and agent identity after a manual turn before resuming automation.
 These are fork-specific JSON extensions, outside the published OpenRPC schema.
