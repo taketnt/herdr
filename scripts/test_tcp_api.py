@@ -41,8 +41,8 @@ class LoopbackTests(unittest.TestCase):
         proc.wait(timeout=5)
         proc.stdout.close()
 
-    def start(self):
-        proc = self.launch(self.token)
+    def start(self, *options):
+        proc = self.launch(self.token, *options)
         self.assertTrue(select.select([proc.stdout], [], [], 10)[0])
         address = json.loads(proc.stdout.readline())
         self.assertEqual(address["host"], "127.0.0.1")
@@ -80,6 +80,30 @@ class LoopbackTests(unittest.TestCase):
             conflict = self.launch(self.token, "--listen", f"127.0.0.1:{busy.getsockname()[1]}")
             self.assertNotEqual(conflict.wait(timeout=5), 0)
             self.assertEqual(conflict.stdout.read(), b"")
+
+    def test_shared_local_writes_tcp_observes_same_terminal(self):
+        proc = self.start("--with-local")
+        control, = self.root.rglob("herdr.sock")
+        render = control.with_name("herdr-client.sock")
+        self.assertTrue(render.is_socket())
+
+        def local(method, **params):
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(5)
+                sock.connect(str(control))
+                data = json.dumps(dict(id="local", method=method, params=params))
+                sock.sendall(data.encode() + b"\n")
+                with sock.makefile("rb") as stream:
+                    return json.loads(stream.readline())["result"]
+
+        pane = local("workspace.create", cwd=str(self.root))["root_pane"]
+        snapshot = self.call("session.snapshot")["snapshot"]
+        self.assertIn(pane["terminal_id"], [p["terminal_id"] for p in snapshot["panes"]])
+        with self.connect("pane.send_input", pane_id=pane["pane_id"], text="blocked") as stream:
+            self.assertEqual(json.loads(stream.readline())["error"]["code"], "local_control")
+        self.assertEqual(self.call("ping")["type"], "pong")
+        local("server.stop")
+        self.assertEqual(proc.wait(timeout=10), 0)
 
     def test_invalid_listen_does_not_fall_back(self):
         for args in [("--listen",), ("--listen", "localhost:9000"), ("--listen", "127.0.0.1:65536"),

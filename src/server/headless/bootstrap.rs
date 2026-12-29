@@ -42,16 +42,18 @@ pub fn run_server(listen: Option<std::net::SocketAddr>) -> io::Result<()> {
     let server_stop = crate::server::shutdown::ServerStop::default();
 
     // Start the JSON API socket server.
-    let (api_server, tcp) = if let Some(address) = listen {
-        (
-            None,
-            Some(api::tcp::start(
+    let tcp = listen
+        .map(|address| {
+            api::tcp::start(
                 address,
                 api_tx.clone(),
                 event_hub.clone(),
                 server_stop.clone(),
-            )?),
-        )
+            )
+        })
+        .transpose()?;
+    let api_server = if crate::session::tcp_only() {
+        None
     } else {
         let local = match api::start_server_with_stop_control(
             api_tx.clone(),
@@ -67,7 +69,7 @@ pub fn run_server(listen: Option<std::net::SocketAddr>) -> io::Result<()> {
             Err(err) => return Err(err),
         };
 
-        (Some(local), None)
+        Some(local)
     };
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -118,6 +120,8 @@ pub fn run_server(listen: Option<std::net::SocketAddr>) -> io::Result<()> {
                 "herdr server started"
             );
             print_ready_message(&api::socket_path(), &client_socket_path());
+        }
+        if !crate::session::tcp_only() {
             server.app.run_plugin_startup_hooks();
         }
 
