@@ -26,3 +26,10 @@ __pycache__/
 
 /.wrangler/
 **/.wrangler/
+
+# local AI assistant files
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+# keep the vendored upstream tree intact
+!/vendor/**/CLAUDE.md
