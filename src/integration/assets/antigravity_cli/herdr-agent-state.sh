@@ -3,7 +3,7 @@
 # managed by herdr; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # HERDR_INTEGRATION_ID=antigravity_cli
-# HERDR_INTEGRATION_VERSION=4
+# HERDR_INTEGRATION_VERSION=5
 
 # Session-only: this hook reports the Antigravity conversation so Herdr can
 # resume the pane. Lifecycle state comes from Herdr's screen detection.
@@ -64,10 +64,31 @@ request = json.dumps({
     "method": "pane.report_agent_session",
     "params": params,
 })
+
+
+def herdr_connect(path):
+    # herdr may publish a loopback TCP endpoint file in place of the socket.
+    if os.path.isfile(path):
+        with open(path, "rb") as handle:
+            owner = os.fstat(handle.fileno()).st_uid
+            fields = handle.read(128).split()
+        if (
+            owner == os.getuid()
+            and len(fields) == 3
+            and fields[0] == b"herdr-tcp"
+            and fields[1].startswith(b"127.0.0.1:")
+        ):
+            client = socket.create_connection(("127.0.0.1", int(fields[1][10:])), 0.5)
+            client.sendall(fields[2] + b"\n")
+            return client
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    client.settimeout(0.5)
+    client.connect(path)
+    return client
+
+
 try:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(0.5)
-        client.connect(os.environ["HERDR_SOCKET_PATH"])
+    with herdr_connect(os.environ["HERDR_SOCKET_PATH"]) as client:
         client.sendall((request + "\n").encode())
         client.recv(4096)
 except Exception:

@@ -1,9 +1,33 @@
 // installed by herdr
 // managed by herdr; reinstalling or updating the integration overwrites this file.
 // HERDR_INTEGRATION_ID=opencode-tui
-// HERDR_INTEGRATION_VERSION=13
+// HERDR_INTEGRATION_VERSION=14
 
+import fs from "node:fs";
 import net from "node:net";
+
+// herdr may publish a loopback TCP endpoint file in place of the socket.
+function tcpEndpoint() {
+  if (process.platform === "win32") return undefined;
+  try {
+    const path = process.env.HERDR_SOCKET_PATH;
+    const stat = fs.statSync(path);
+    if (!stat.isFile() || stat.uid !== process.getuid()) return undefined;
+    const match = /^herdr-tcp 127\.0\.0\.1:(\d+) (\w+)\n$/.exec(fs.readFileSync(path, "utf8"));
+    return match ? { port: Number(match[1]), token: match[2] } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function herdrConnect(socketEndpoint, onConnect) {
+  const tcp = tcpEndpoint();
+  if (!tcp) return net.createConnection(socketEndpoint, onConnect);
+  const client = net.createConnection(tcp.port, "127.0.0.1", onConnect);
+  // Buffered until connected, so it goes out ahead of the first request.
+  client.write(`${tcp.token}\n`);
+  return client;
+}
 
 const SOURCE = "herdr:opencode";
 const AGENT = "opencode";
@@ -43,7 +67,7 @@ function requestOnce(sessionID, state, seq, isCurrent = () => true) {
       client.destroy();
       resolve(delivered);
     };
-    const client = net.createConnection(socketEndpoint, () => {
+    const client = herdrConnect(socketEndpoint, () => {
       if (!isCurrent()) {
         settle(false);
         return;

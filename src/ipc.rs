@@ -114,12 +114,16 @@ pub(crate) fn bind_local_listener(path: &Path) -> io::Result<LocalListener> {
         if tcp::enabled() {
             return tcp::bind(path).map(LocalListener::Tcp);
         }
-        let name = path.to_fs_name::<GenericFilePath>()?;
-        ListenerOptions::new()
-            .name(name)
-            .reclaim_name(false)
-            .create_sync()
-            .map(LocalListener::Unix)
+        let unix = path.to_fs_name::<GenericFilePath>().and_then(|name| {
+            ListenerOptions::new()
+                .name(name)
+                .reclaim_name(false)
+                .create_sync()
+        });
+        match unix {
+            Ok(listener) => Ok(LocalListener::Unix(listener)),
+            Err(err) => fall_back_to_tcp(path, err),
+        }
     }
 
     #[cfg(windows)]
@@ -136,6 +140,30 @@ pub(crate) fn bind_local_listener(path: &Path) -> io::Result<LocalListener> {
             .create_sync()?;
         fs::write(path, windows_socket_marker())?;
         Ok(listener)
+    }
+}
+
+/// Listens on loopback TCP when the Unix socket cannot be created.
+#[cfg(unix)]
+fn fall_back_to_tcp(path: &Path, unix_error: io::Error) -> io::Result<LocalListener> {
+    // Another server holds the path; a second listener would displace it.
+    if matches!(
+        unix_error.kind(),
+        io::ErrorKind::AddrInUse | io::ErrorKind::AlreadyExists
+    ) {
+        return Err(unix_error);
+    }
+    match tcp::bind(path) {
+        Ok(endpoint) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %unix_error,
+                "unix socket unavailable; listening on loopback tcp instead"
+            );
+            Ok(LocalListener::Tcp(endpoint))
+        }
+        // The original failure says more about what is wrong with the path.
+        Err(_) => Err(unix_error),
     }
 }
 
@@ -404,6 +432,39 @@ mod tests {
             stale_socket_connect_error(io::ErrorKind::WouldBlock),
             cfg!(windows)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unusable_unix_socket_path_falls_back_to_tcp() {
+        use interprocess::local_socket::traits::Stream as _;
+        use std::io::Write as _;
+
+        // Longer than any Unix socket address allows.
+        let dir = std::env::temp_dir().join(format!(
+            "herdr-fallback-{}-{}",
+            std::process::id(),
+            "x".repeat(120)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("herdr.sock");
+
+        let listener = bind_local_listener(&path).unwrap();
+        assert!(listener.is_tcp());
+        let busy = prepare_socket_path(&path, |_| "busy".into()).unwrap_err();
+        assert_eq!(busy.kind(), io::ErrorKind::AddrInUse);
+        // The probe above left a connection that has already closed.
+        let mut probe = listener.accept().unwrap();
+        assert_eq!(probe.read(&mut [0; 1]).unwrap(), 0);
+
+        let mut client = connect_local_stream(&path).unwrap();
+        let mut server = listener.accept().unwrap();
+        server.set_nonblocking(false).unwrap();
+        client.write_all(b"ping").unwrap();
+        let mut bytes = [0; 4];
+        server.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"ping");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(windows)]

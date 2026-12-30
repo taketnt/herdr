@@ -2,11 +2,35 @@
 // managed by herdr; reinstalling or updating the integration overwrites this file.
 // add custom hooks/plugins beside this file instead of editing it.
 // HERDR_INTEGRATION_ID=omp
-// HERDR_INTEGRATION_VERSION=10
+// HERDR_INTEGRATION_VERSION=11
 // @ts-nocheck
 
+import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+
+// herdr may publish a loopback TCP endpoint file in place of the socket.
+function tcpEndpoint() {
+  if (process.platform === "win32") return undefined;
+  try {
+    const path = process.env.HERDR_SOCKET_PATH;
+    const stat = fs.statSync(path);
+    if (!stat.isFile() || stat.uid !== process.getuid()) return undefined;
+    const match = /^herdr-tcp 127\.0\.0\.1:(\d+) (\w+)\n$/.exec(fs.readFileSync(path, "utf8"));
+    return match ? { port: Number(match[1]), token: match[2] } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function herdrConnect(socketEndpoint: string, onConnect?: () => void) {
+  const tcp = tcpEndpoint();
+  if (!tcp) return net.createConnection(socketEndpoint, onConnect);
+  const client = net.createConnection(tcp.port, "127.0.0.1", onConnect);
+  // Buffered until connected, so it goes out ahead of the first request.
+  client.write(`${tcp.token}\n`);
+  return client;
+}
 
 const HERDR_ENV = process.env.HERDR_ENV;
 const socketPath = process.env.HERDR_SOCKET_PATH;
@@ -43,7 +67,7 @@ function sendRequestAttempt(request: unknown, timeoutMs: number): Promise<boolea
       resolve(delivered);
     };
 
-    const socket = net.createConnection(socketEndpoint!);
+    const socket = herdrConnect(socketEndpoint!);
     socket.on("error", () => finish(false));
     socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on("data", () => finish(true));
