@@ -173,6 +173,7 @@ pub(super) fn write_to_server(
 mod tests {
     use super::*;
     use crate::client::endpoint::EndpointTransport as _;
+    #[cfg(windows)]
     use interprocess::local_socket::traits::Listener as _;
     use std::io::{Read as _, Write as _};
     use std::time::Instant;

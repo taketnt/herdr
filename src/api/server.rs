@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 use interprocess::local_socket::traits::ListenerExt as _;
 use tracing::{debug, error, info, warn};
 
@@ -738,6 +739,7 @@ fn read_initial_request_line_with_limits(
 #[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
+    #[cfg(windows)]
     use interprocess::local_socket::traits::Listener as _;
     use std::io::{BufRead, BufReader};
     use std::sync::mpsc::{self, Receiver};
@@ -1108,6 +1110,7 @@ fn error_response_json(id: String, code: &str, message: String) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use interprocess::local_socket::traits::Listener as _;
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Read};

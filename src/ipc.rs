@@ -7,6 +7,11 @@ use std::path::Path;
 #[cfg(unix)]
 use interprocess::local_socket::traits::Stream as _;
 
+#[cfg(unix)]
+pub(crate) mod tcp;
+#[cfg(unix)]
+pub(crate) use tcp::LocalListener;
+#[cfg(windows)]
 pub(crate) type LocalListener = interprocess::local_socket::Listener;
 pub(crate) type LocalStream = interprocess::local_socket::Stream;
 #[cfg(unix)]
@@ -41,6 +46,9 @@ pub(crate) fn connect_local_stream(path: &Path) -> io::Result<LocalStream> {
     {
         use interprocess::local_socket::{prelude::*, GenericFilePath};
 
+        if let Some(result) = tcp::connect(path, None) {
+            return result;
+        }
         let name = path.to_fs_name::<GenericFilePath>()?;
         LocalStream::connect(name)
     }
@@ -76,7 +84,9 @@ pub(crate) fn connect_local_stream_cancellable(
             })?;
         let timeout = remaining.min(Duration::from_millis(100));
         #[cfg(unix)]
-        let result = {
+        let result = if let Some(result) = tcp::connect(path, Some(timeout)) {
+            result
+        } else {
             use interprocess::local_socket::{ConnectOptions, GenericFilePath, ToFsName as _};
             ConnectOptions::new()
                 .name(path.to_fs_name::<GenericFilePath>()?)
@@ -101,11 +111,15 @@ pub(crate) fn bind_local_listener(path: &Path) -> io::Result<LocalListener> {
     {
         use interprocess::local_socket::{prelude::*, GenericFilePath, ListenerOptions};
 
+        if tcp::enabled() {
+            return tcp::bind(path).map(LocalListener::Tcp);
+        }
         let name = path.to_fs_name::<GenericFilePath>()?;
         ListenerOptions::new()
             .name(name)
             .reclaim_name(false)
             .create_sync()
+            .map(LocalListener::Unix)
     }
 
     #[cfg(windows)]
