@@ -223,6 +223,11 @@ fn channel_set(args: &[String]) -> std::io::Result<i32> {
         path.display()
     );
 
+    if !crate::build_info::upstream_updates_enabled() {
+        println!("{}", crate::update::FORK_UPDATE_DISABLED);
+        return Ok(0);
+    }
+
     match channel_set_install_action(
         crate::update::package_manager_channel_update_guidance_for_current_install(),
     ) {

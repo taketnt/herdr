@@ -1582,17 +1582,17 @@ mod tests {
     }
 
     #[test]
-    fn startup_restores_preview_update_available_from_saved_notes() {
+    fn startup_ignores_update_saved_by_an_upstream_build() {
         let _guard = config_env_lock().lock().unwrap();
         let path = temp_config_path("startup-preview-update-available");
         std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
 
-        // Use a bogus far-future version so preview=true regardless of current binary version.
+        // A far-future version, as an upstream binary sharing this config would save.
         crate::release_notes::save_pending("99.99.99", "### Changed\n- One").unwrap();
 
         let app = test_app();
 
-        assert_eq!(app.state.update_available.as_deref(), Some("99.99.99"));
+        assert_eq!(app.state.update_available, None);
         assert!(app.state.latest_release_notes_available);
         assert_eq!(
             app.state
@@ -1626,7 +1626,7 @@ mod tests {
                 notes.body.as_str(),
                 notes.preview
             )),
-            Some(("99.99.99", "### Changed\n- One", true))
+            Some(("99.99.99", "### Changed\n- One", false))
         );
 
         std::env::remove_var(crate::config::CONFIG_PATH_ENV_VAR);
@@ -1659,7 +1659,7 @@ mod tests {
             stored["show_on_startup"].as_bool()
         };
 
-        let current = env!("CARGO_PKG_VERSION");
+        let current = &crate::build_info::version();
         crate::release_notes::save_pending(current, "### Changed\n- Current").unwrap();
         let mut app = test_app();
         dismiss(&mut app, current);
@@ -1729,10 +1729,10 @@ mod tests {
         std::env::set_var(crate::config::CONFIG_PATH_ENV_VAR, &path);
         std::env::set_var("XDG_STATE_HOME", &state_home);
 
-        crate::release_notes::save_pending(env!("CARGO_PKG_VERSION"), "### Changed\n- One")
+        crate::release_notes::save_pending(&crate::build_info::version(), "### Changed\n- One")
             .unwrap();
         crate::product_announcements::save_manifest_announcement(
-            env!("CARGO_PKG_VERSION"),
+            &crate::build_info::version(),
             Some(&crate::product_announcements::ManifestAnnouncement {
                 id: "startup-announcement".into(),
                 title: Some("Startup announcement".into()),
