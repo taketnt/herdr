@@ -10,14 +10,15 @@ pub fn build_id() -> Option<&'static str> {
     non_empty(option_env!("HERDR_BUILD_ID"))
 }
 
+pub const FORK_COMMIT: &str = env!("HERDR_FORK_COMMIT");
+
+/// Upstream releases lack this fork's changes, so they must never replace it.
+pub const fn upstream_updates_enabled() -> bool {
+    false
+}
+
 pub fn version() -> String {
-    match channel() {
-        "stable" => BASE_VERSION.to_string(),
-        channel => match build_id() {
-            Some(build_id) => format!("{BASE_VERSION}-{channel}.{build_id}"),
-            None => format!("{BASE_VERSION}-{channel}"),
-        },
-    }
+    format!("{BASE_VERSION}-fork.{FORK_COMMIT}")
 }
 
 pub fn is_preview() -> bool {
@@ -38,7 +39,12 @@ fn non_empty(value: Option<&'static str>) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn stable_version_defaults_to_cargo_version() {
-        assert!(!super::version().is_empty());
+    fn version_names_the_fork_commit() {
+        assert!(!super::FORK_COMMIT.is_empty());
+        assert_eq!(
+            super::version(),
+            format!("{}-fork.{}", super::BASE_VERSION, super::FORK_COMMIT)
+        );
+        assert!(!super::upstream_updates_enabled());
     }
 }
