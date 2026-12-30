@@ -35,11 +35,11 @@ impl HeadlessServer {
         }
         // Handoff passes PTY descriptors, which only a Unix socket can carry.
         #[cfg(unix)]
-        if crate::ipc::tcp::enabled() {
+        if self.client_listener.as_ref().is_some_and(|l| l.is_tcp()) {
             self.handoff_in_progress = false;
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "live handoff is unavailable with HERDR_IPC=tcp",
+                "live handoff is unavailable over tcp ipc",
             ));
         }
         info!("starting live handoff");

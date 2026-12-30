@@ -3,7 +3,7 @@
 # managed by herdr; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # HERDR_INTEGRATION_ID=mastracode
-# HERDR_INTEGRATION_VERSION=3
+# HERDR_INTEGRATION_VERSION=4
 
 set -eu
 
@@ -85,10 +85,29 @@ else:
     if agent_session_id:
         request["params"]["agent_session_id"] = agent_session_id
 
-try:
+def herdr_connect(path):
+    # herdr may publish a loopback TCP endpoint file in place of the socket.
+    if os.path.isfile(path):
+        with open(path, "rb") as handle:
+            owner = os.fstat(handle.fileno()).st_uid
+            fields = handle.read(128).split()
+        if (
+            owner == os.getuid()
+            and len(fields) == 3
+            and fields[0] == b"herdr-tcp"
+            and fields[1].startswith(b"127.0.0.1:")
+        ):
+            client = socket.create_connection(("127.0.0.1", int(fields[1][10:])), 0.5)
+            client.sendall(fields[2] + b"\n")
+            return client
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     client.settimeout(0.5)
-    client.connect(socket_path)
+    client.connect(path)
+    return client
+
+
+try:
+    client = herdr_connect(socket_path)
     client.sendall((json.dumps(request) + "\n").encode())
     try:
         client.recv(4096)
