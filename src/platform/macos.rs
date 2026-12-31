@@ -1082,6 +1082,22 @@ fn procargs2_env(buf: &[u8]) -> Option<&[u8]> {
     rest.get(env_start..)
 }
 
+/// File name of the executable a process runs, with symlinks resolved.
+pub fn process_executable_name(pid: u32) -> Option<String> {
+    let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer is valid for writes of the length passed alongside it.
+    let len = unsafe {
+        libc::proc_pidpath(
+            pid as libc::c_int,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+        )
+    };
+    let path = buf.get(..usize::try_from(len).ok()?)?;
+    let name = Path::new(OsStr::from_bytes(path)).file_name()?;
+    name.to_str().map(str::to_owned)
+}
+
 /// Get the current working directory of a process.
 ///
 /// Uses `proc_pidinfo(PROC_PIDVNODEPATHINFO)` to read `pvi_cdir.vip_path`.
@@ -1248,6 +1264,23 @@ mod tests {
         buf
     }
 
+    #[test]
+    fn process_executable_name_resolves_a_symlinked_shortcut() {
+        let link = std::env::temp_dir().join(format!("herdr-shortcut-{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink("/bin/sleep", &link).expect("create shortcut");
+        let mut child = std::process::Command::new(&link)
+            .arg("30")
+            .spawn()
+            .expect("run shortcut");
+
+        let name = process_executable_name(child.id());
+
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(&link);
+        assert_eq!(name.as_deref(), Some("sleep"));
+    }
     #[test]
     fn procargs2_argv_excludes_environment_entries() {
         let buf = build_procargs2(

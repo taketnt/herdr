@@ -532,6 +532,11 @@ pub(crate) fn write_existing_config(
     config_backup::write_existing(target, contents)
 }
 
+/// Executable names are not resolved on this platform.
+pub fn process_executable_name(_pid: u32) -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 fn config_security_descriptor(
     path: &std::path::Path,
