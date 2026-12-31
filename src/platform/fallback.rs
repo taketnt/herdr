@@ -277,3 +277,8 @@ pub fn read_clipboard_image() -> Option<ClipboardImage> {
 pub fn show_desktop_notification(_title: &str, _body: Option<&str>) -> std::io::Result<bool> {
     Ok(false)
 }
+
+/// Executable names are not resolved on this platform.
+pub fn process_executable_name(_pid: u32) -> Option<String> {
+    None
+}

@@ -1423,6 +1423,17 @@
             "on",
             "off"
           ]
+        },
+        {
+          "key": "ui.sound.agents.amateras",
+          "type": "enum",
+          "default": "\"default\"",
+          "description": "Sound override for detected Amateras agents.",
+          "values": [
+            "default",
+            "on",
+            "off"
+          ]
         }
       ]
     },
