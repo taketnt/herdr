@@ -31,5 +31,6 @@ __pycache__/
 CLAUDE.md
 CLAUDE.local.md
 .claude/
+.codex/
 # keep the vendored upstream tree intact
 !/vendor/**/CLAUDE.md
