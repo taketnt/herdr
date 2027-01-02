@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026-2027, taketnt (https://github.com/taketnt)
+# SPDX-License-Identifier: BSD-3-Clause
 # Installs this fork: the binary release on macOS, a source build elsewhere.
 # `install.sh` installs it; `install.sh build` only builds, for `herdr update`.
 # Progress goes to stderr. `build` ends with `binary=` and `package=` lines.

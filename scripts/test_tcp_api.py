@@ -1,3 +1,6 @@
+# Copyright (c) 2026-2027, taketnt (https://github.com/taketnt)
+# SPDX-License-Identifier: BSD-3-Clause
+
 """Run against a built binary with HERDR_TEST_BIN or target/debug/herdr."""
 import json
 import os

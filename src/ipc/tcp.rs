@@ -1,3 +1,6 @@
+// Copyright (c) 2026-2027, taketnt (https://github.com/taketnt)
+// SPDX-License-Identifier: BSD-3-Clause
+
 //! Loopback TCP in place of Unix sockets, for hosts where those are unavailable.
 //!
 //! A listener binds `127.0.0.1` instead when `HERDR_IPC=tcp` is set or the Unix

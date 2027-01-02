@@ -1,3 +1,6 @@
+// Copyright (c) 2026-2027, taketnt (https://github.com/taketnt)
+// SPDX-License-Identifier: BSD-3-Clause
+
 //! Updates for this fork, which has no CI. Macs and Windows
 //! x86_64 download the fork's GitHub release; other machines build the fork's
 //! branch from source.

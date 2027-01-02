@@ -1,3 +1,6 @@
+# Copyright (c) 2026-2027, taketnt (https://github.com/taketnt)
+# SPDX-License-Identifier: BSD-3-Clause
+
 # Installs the latest binary release of this fork on Windows (x86_64 or ARM64).
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"

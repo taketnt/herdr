@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (c) 2026-2027, taketnt (https://github.com/taketnt)
+# SPDX-License-Identifier: BSD-3-Clause
 # Builds the binary releases of this fork on an Apple Silicon Mac.
 # `release.sh build` writes them to target/fork-release/.
 # `release.sh publish` also creates the GitHub release for the pushed master commit.
@@ -93,6 +95,7 @@ LIBC
     [ "$(sha256 "$work/conpty.nupkg")" = "$(get package.sha256)" ] || err "ConPTY package checksum mismatch"
     unzip -q "$work/conpty.nupkg" -d "$work/nupkg"
     cp "target/$target/release/herdr.exe" "$stage/herdr.exe"
+    cp LICENSE LICENSE-BSD-3-Clause "$stage/"
 
     add() {
         [ "$(sha256 "$1")" = "$3" ] || err "checksum mismatch: $1"
@@ -155,6 +158,7 @@ echo "built in $OUT" >&2
 
 [ "$MODE" = publish ] || exit 0
 gh release create "$TAG" --repo "$REPO" --target "$COMMIT" --latest \
-    --title "$(field version)" --notes "Binaries of $COMMIT for macOS and Windows." \
+    --title "$(field version)" --notes "Unofficial build of https://github.com/$REPO (modified from herdrdev/herdr), Apache-2.0 and BSD-3-Clause. Source: https://github.com/$REPO/tree/$COMMIT" \
     "$OUT/herdr-macos-aarch64" "$OUT/herdr-macos-x86_64" \
-    "$OUT/herdr-windows-x86_64.zip" "$OUT/herdr-windows-aarch64.zip" "$OUT/fork-release.json"
+    "$OUT/herdr-windows-x86_64.zip" "$OUT/herdr-windows-aarch64.zip" "$OUT/fork-release.json" \
+    LICENSE LICENSE-BSD-3-Clause

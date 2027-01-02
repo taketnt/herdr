@@ -1,3 +1,6 @@
+// Copyright (c) 2026-2027, taketnt (https://github.com/taketnt)
+// SPDX-License-Identifier: BSD-3-Clause
+
 //! One headless server per process. Hold a read lease through input application.
 //! Never block the app loop waiting for a socket thread or vice versa.
 use std::sync::{OnceLock, RwLock, RwLockReadGuard};
