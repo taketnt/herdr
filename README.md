@@ -56,6 +56,68 @@ https://github.com/user-attachments/assets/043ec09f-4bdd-41d5-aee0-8fda6b83e267
 
 すべての差分は [上流との比較](https://github.com/herdrdev/herdr/compare/master...taketnt:herdr:master) とコミット履歴で確認できます。
 
+### 内部 TCP の改変
+
+上流はローカルの通信に UNIX ソケット (Windows は名前付きパイプ) を使う。このフォークは TCP を使う経路を 2 つ足している。どちらも指定しなければ、上流と同じ動きになる (2 は UNIX ソケットを作れない場合を除く)。
+
+#### 1. `tcp-server`: 外部のプロセス向けの JSON API
+
+親プロセスが headless のサーバーを起動し、JSON API を TCP で使う。
+
+```text
+herdr --session NAME tcp-server [--with-local] [--listen IP:PORT]
+```
+
+- `--session` は必須。`--listen` を省くと `127.0.0.1` の空きポートで待ち受け、実際のアドレスを `{"host":...,"port":...}` の 1 行で標準出力に出す。
+- トークンは 64 桁の 16 進数と改行を、標準入力のパイプで渡す (端末からの入力は受け付けない)。
+- 接続する側は、最初にトークンと改行を送り、続けて JSON API の要求を送る。認証は 3 秒以内、同時接続は 64 まで。
+- 通信は暗号化しない。loopback 以外を指定すると起動時に警告する。
+- 同じセッション名の `tcp-server` は 1 つだけ起動できる。live handoff は使えない。
+
+| 起動方法 | TCP からできること | ローカルのソケット |
+|---|---|---|
+| `--with-local` なし | JSON API の全操作 | 作らない。保存先は設定ディレクトリの `tcp-sessions/NAME` に分かれる |
+| `--with-local` あり | 一部の参照と、`control.status`、`control.prompt` のみ | 通常どおり作り、TUI からも同じセッションを使える |
+
+`--with-local` では、入力の持ち主を `manual` (手元) と `automation` (TCP) で切り替える。起動時は `manual`。
+
+- 切り替えはローカルのソケットからだけできる (`control.set`、`scripts/input_control.py`)。`generation` を指定し、状態が変わっていれば拒否する。
+- TCP から書き込めるのは、持ち主が `automation` で `generation` が一致するときの `control.prompt` (待たない `agent.prompt`) だけ。
+- `automation` の間、手元からの入力と変更の操作は拒否する。参照と、エージェントの状態報告は受け付ける。
+- TCP で参照できるのは `ping`、`session.snapshot`、`events.subscribe`、`pane.process_info`、`pane.list`、`agent.list`。
+
+#### 2. ローカル IPC の TCP 代替 (macOS / Linux)
+
+UNIX ソケットが使えない環境 (コンテナや一部の共有ファイルシステム) 向け。
+
+- 環境変数 `HERDR_IPC=tcp` を指定した場合と、UNIX ソケットを作れない場合に、`127.0.0.1` の空きポートで待ち受ける。
+- ソケットの場所に、所有者だけが読める (0600) ファイル `herdr-tcp <アドレス> <トークン>` を置く。接続する側はこれを読むので、設定は要らない。
+- 接続する側は、loopback 以外を指すファイルと、他の利用者が所有するファイルを使わない。
+- TUI の接続がこの方式のときは、live handoff (`herdr update --handoff`) を使えない。
+- エージェント連携の版を上げたので、`herdr integration install` で入れ直す。
+
+### エージェント検出の拡張ポイント (amateras を例に)
+
+amateras の対応は、エージェントを 1 つ足すときの雛形になる。汎用化したのはプロセス名と起動コマンドの指定 (シグネチャ) だけで、設定や定義ファイルだけでは追加できず、Rust のコードも変える必要がある。
+
+| 順 | 場所 | 足すもの | 忘れた場合 |
+|---|---|---|---|
+| 1 | `src/detect/mod.rs` | `Agent` の列挙子、`agent_label`、`interactive_agent_executable` | コンパイルエラー |
+| 2 | `src/detect/mod.rs`、`src/detect/signature.rs` | `Agent::ALL`、`SCREEN_MANIFEST_AGENTS` (要素数も)、テストの一覧。プロセス名と起動コマンドは `signature.rs` の項目に書く | 検出されないが、コンパイルは通る |
+| 3 | `src/detect/manifests/<名前>.toml` | 画面とタイトルから状態を判定する規則 | 4 でコンパイルエラー |
+| 4 | `src/detect/manifest.rs` の `BUNDLED_MANIFESTS` | 3 の登録 | 状態を判定できないが、コンパイルは通る |
+| 5 | `src/config/sound.rs` | 通知音の設定 (フィールド、`match`、`Default`) | `match` はコンパイルエラー |
+| 6 | `distribution/agent-detection/` | 定義の写しと `index.toml` の項目 | 配信用の一覧に載らない |
+| 7 | `docs/next/website/` | 対応エージェントの記載 (`agents.mdx`、`agent-automation.mdx`、`config-reference.json`) | 文書に載らない |
+
+必要な場合だけ変える場所:
+
+- **プロセス名と起動コマンド:** `src/detect/signature.rs` の項目にまとめる。amateras は、エージェント名は `amateras`、プロセス名は CLI の `amato` だけを登録している。バイナリ名が変わった場合は、ここだけを直す。
+- **ショートカット経由の起動:** 同じ項目の `match_executable` を有効にすると、実行ファイル名でも判定する。調べられるのは macOS と Linux だけ (`src/platform/`)。
+- **エージェント自身からの状態報告:** 連携スクリプトは `src/integration/` に置く (amateras にはない)。
+
+コードを変えずに済ませる方法もある。エージェント側から `herdr pane report-agent` で状態を報告すれば、未対応のエージェントも表示できる ([Add Herdr support to your agent](docs/next/website/src/content/docs/add-herdr-support.mdx))。手元の定義 (`~/.config/herdr/agent-detection/<名前>.toml`) は、組み込み済みのエージェントの規則を差し替えるだけで、追加はできない。
+
 ### 著作権とライセンス
 
 - 上流の herdr の著作権は、それぞれの著作権者にあります。
