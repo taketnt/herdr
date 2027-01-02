@@ -1,3 +1,6 @@
+// Copyright (c) 2026-2027, taketnt (https://github.com/taketnt)
+// SPDX-License-Identifier: BSD-3-Clause
+
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;

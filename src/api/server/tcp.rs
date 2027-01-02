@@ -1,3 +1,6 @@
+// Copyright (c) 2026-2027, taketnt (https://github.com/taketnt)
+// SPDX-License-Identifier: BSD-3-Clause
+
 //! Opt-in, API-only TCP transport for a supervising process.
 use super::*;
 use sha2::{Digest, Sha256};

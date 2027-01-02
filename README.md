@@ -39,6 +39,87 @@ https://github.com/user-attachments/assets/043ec09f-4bdd-41d5-aee0-8fda6b83e267
 
 ---
 
+## このフォークについて (taketnt/herdr)
+
+このリポジトリは [herdrdev/herdr](https://github.com/herdrdev/herdr) を改変した非公式の版です。上流の開発元はこの版を配布、保証、サポートしていません。不具合はこのリポジトリの版かどうかを確かめてから報告してください。版は `<上流の版>-fork.<コミット>` と表示されます (`herdr --version`)。
+
+この節より下は上流の説明です。下の install の手順では上流の版が入ります。
+
+### 上流からの改変 (2026-12-28 以降)
+
+- 認証付きの loopback TCP で、headless の JSON API を公開する (`tcp-server`)。
+- TCP からの自動入力と、手元の操作や監視を 1 つのセッションで併用する。
+- UNIX ソケットが使えない環境では、ローカルの IPC を loopback TCP で行う (`HERDR_IPC=tcp`)。
+- amateras エージェントの状態を検出する。
+- 更新元をこのフォークに替え、版にコミットを表示する。
+- Windows ARM64 のネイティブ版を追加する。
+
+すべての差分は [上流との比較](https://github.com/herdrdev/herdr/compare/master...taketnt:herdr:master) とコミット履歴で確認できます。
+
+### 著作権とライセンス
+
+- 上流の herdr の著作権は、それぞれの著作権者にあります。
+- このフォークで追加、変更した箇所は Copyright (c) 2026-2027 taketnt (https://github.com/taketnt) で、[BSD 3-Clause License](LICENSE-BSD-3-Clause) で提供します。
+  - このフォークで新しく作ったファイルは、先頭の `SPDX-License-Identifier: BSD-3-Clause` で示します。手順書と設定ファイルなど、表記のない新規ファイルも同じです。
+  - 上流のファイルに加えた変更は、変更した部分が BSD 3-Clause、残りが Apache License 2.0 です。変更箇所はコミット履歴で確認できます。
+  - 次は対象外です。amateras の検出定義 (`amateras.toml`) は上流の `hermes.toml` を写したもので Apache License 2.0、`vendor/` への変更は各ソフトウェアのライセンス (MIT) です。
+- 上流の部分は [Apache License 2.0](LICENSE) です。配布物全体を使うときは両方の条件に従ってください。いずれも現状のまま提供し、保証はありません。
+- Apache License 2.0 は、商標を使う権利を与えません。
+
+同梱している第三者のソフトウェアには、それぞれのライセンスが適用されます。
+
+| ソフトウェア | ライセンス | このリポジトリでの変更 |
+|---|---|---|
+| [libghostty-vt](vendor/libghostty-vt/LICENSE) | MIT | [上流 herdr のパッチ](vendor/libghostty-vt.patches.md) |
+| [portable-pty](vendor/portable-pty/LICENSE.md) | MIT | [上流 herdr のパッチ](vendor/portable-pty.patches.md)。このフォークで ARM64 に対応 |
+| [Microsoft ConPTY](packaging/windows/licenses/Microsoft.Windows.Console.ConPTY-LICENSE.txt) (Windows 版のみ) | MIT | なし ([NOTICE](packaging/windows/licenses/Microsoft.Windows.Console.ConPTY-NOTICE.md)) |
+
+### 改変版の配布と導入
+
+| 環境 | 配り方 |
+|---|---|
+| macOS (Apple Silicon, Intel)、Windows (x86_64, ARM64) | [Releases](https://github.com/taketnt/herdr/releases) のバイナリ |
+| Linux (x86_64, arm64) | 利用するマシンでソースからビルド |
+
+macOS (`~/.local/bin/herdr` に入ります):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/taketnt/herdr/master/scripts/fork/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+curl.exe -fsSL -o herdr-fork.ps1 https://raw.githubusercontent.com/taketnt/herdr/master/scripts/fork/install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\herdr-fork.ps1
+```
+
+更新は Herdr の外で `herdr update` を実行します。
+
+### Linux のソースビルド
+
+必要なものを用意します (Debian / Ubuntu の例)。
+
+```sh
+sudo apt-get install -y build-essential git curl xz-utils
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+. "$HOME/.cargo/env"
+
+mkdir -p "$HOME/.local/share/herdr/zig"
+curl -fsSL "https://ziglang.org/download/0.16.0/zig-$(uname -m)-linux-0.16.0.tar.xz" |
+  tar -xJ --strip-components=1 -C "$HOME/.local/share/herdr/zig"
+```
+
+ビルドして `~/.local/bin/herdr` に入れます。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/taketnt/herdr/master/scripts/fork/install.sh | sh
+```
+
+以後は `herdr update` が `master` を取得してビルドします。
+
+公開の手順と設定は [scripts/fork/README.md](scripts/fork/README.md) を参照してください。
+
 ## install
 
 ```bash
@@ -83,3 +164,5 @@ just check       # formatting, tests, and maintenance checks
 ## license
 
 Herdr is licensed under the [Apache License 2.0](LICENSE).
+
+Parts added or changed by the taketnt fork are licensed under the [BSD 3-Clause License](LICENSE-BSD-3-Clause); see the section about this fork above.

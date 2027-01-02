@@ -4,7 +4,7 @@ version = "0.9.5"
 edition = "2021"
 build = "build.rs"
 description = "terminal workspace manager for AI coding agents"
-license = "Apache-2.0"
+license = "Apache-2.0 AND BSD-3-Clause"
 repository = "https://github.com/herdrdev/herdr"
 homepage = "https://herdr.dev"
 keywords = ["terminal", "tui", "ai", "agents", "multiplexer"]
@@ -17,6 +17,8 @@ include = [
     "distribution/install.ps1",
     "README.md",
     "LICENSE",
+    "LICENSE-BSD-3-Clause",
+    "scripts/fork/install.sh",
     "Cargo.toml",
 ]
 

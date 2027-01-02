@@ -1,3 +1,6 @@
+# Copyright (c) 2026-2027, taketnt (https://github.com/taketnt)
+# SPDX-License-Identifier: BSD-3-Clause
+
 """Inspect or transfer input ownership on a trusted local Herdr socket."""
 import argparse
 import json
