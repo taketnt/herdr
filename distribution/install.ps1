@@ -369,6 +369,27 @@ function Test-RegularDirectory {
     return -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
 }
 
+function Test-ArmPackage {
+    param([string]$Path)
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Path).ProviderPath)
+    try {
+        $entry = $zip.Entries | Where-Object { $_.FullName.Replace('\', '/') -eq "conpty/herdr-conpty.json" }
+        if ($null -eq $entry) {
+            return $false
+        }
+        $reader = New-Object System.IO.StreamReader($entry.Open())
+        try {
+            return ($reader.ReadToEnd() | ConvertFrom-Json).architecture -eq "aarch64"
+        } finally {
+            $reader.Dispose()
+        }
+    } finally {
+        $zip.Dispose()
+    }
+}
+
 function Test-HerdrReleaseComplete {
     param(
         [string]$ReleaseDir,
@@ -419,7 +440,7 @@ function Test-HerdrReleaseComplete {
         if ($null -eq $schemaProperty -or [int]$schemaProperty.Value -ne 1 -or
             $null -eq $packageProperty -or [string]$packageProperty.Value -ne "Microsoft.Windows.Console.ConPTY" -or
             $null -eq $versionProperty -or [string]::IsNullOrWhiteSpace([string]$versionProperty.Value) -or
-            $null -eq $architectureProperty -or [string]$architectureProperty.Value -ne "x86_64" -or
+            $null -eq $architectureProperty -or [string]$architectureProperty.Value -ne $packageArchitecture -or
             $null -eq $filesProperty) {
             return $false
         }
@@ -695,6 +716,7 @@ if (-not [Environment]::Is64BitOperatingSystem) {
     exit 1
 }
 
+$packageArchitecture = "x86_64"
 $architecture = [System.Runtime.InteropServices.RuntimeInformation,mscorlib]::OSArchitecture.ToString()
 switch ($architecture) {
     "X64" {
@@ -704,7 +726,12 @@ switch ($architecture) {
     "Arm64" {
         $target = "windows-x86_64"
         $targetTriple = "x86_64-pc-windows-msvc"
-        Write-Step "Windows ARM64 detected; installing the x86_64 build under Windows emulation."
+        if ($useLocalPackage -and $LocalPackageFormat -eq "zip" -and (Test-ArmPackage -Path $LocalPackagePath)) {
+            $targetTriple = "aarch64-pc-windows-msvc"
+            $packageArchitecture = "aarch64"
+        } else {
+            Write-Step "Windows ARM64 detected; installing the x86_64 build under Windows emulation."
+        }
     }
     default {
         Write-Error "Unsupported Windows architecture: $architecture"

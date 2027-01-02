@@ -26,8 +26,8 @@ const STABLE_UPDATE_MANIFEST_URL: &str = "https://herdr.dev/latest.json";
 const PREVIEW_UPDATE_MANIFEST_URL: &str = "https://herdr.dev/preview.json";
 const HOMEBREW_FORMULA_API_URL: &str = "https://formulae.brew.sh/api/formula/herdr.json";
 const HERDR_UPDATE_COMMAND: &str = "herdr update";
-pub(crate) const FORK_UPDATE_DISABLED: &str =
-    "self-update is disabled for this fork build; build and install it from the fork repository";
+pub(crate) const FORK_UPDATE_NO_CHANNELS: &str =
+    "this fork has no update channels; `herdr update` builds the latest fork commit";
 const HOMEBREW_UPDATE_COMMAND: &str = "brew update && brew upgrade herdr";
 const MISE_UPDATE_COMMAND: &str = "mise upgrade herdr";
 const NIX_UPDATE_COMMAND: &str = "update through Nix";
@@ -575,6 +575,9 @@ fn release_info_from_manifests(
 
 /// Check the hosted update manifests for the latest release. Returns release info if newer.
 fn check_latest() -> Result<Option<ReleaseInfo>, String> {
+    if !crate::build_info::upstream_updates_enabled() {
+        return fork_release();
+    }
     let manifest = fetch_update_manifest()?;
     let preview = if UpdateChannel::configured() == UpdateChannel::Preview {
         Some(fetch_preview_manifest()?)
@@ -600,6 +603,48 @@ fn check_latest() -> Result<Option<ReleaseInfo>, String> {
         }
     }
     Ok(release)
+}
+
+/// Describes a fork update as a release, so installation and server handoff
+/// stay the same as upstream.
+fn fork_release() -> Result<Option<ReleaseInfo>, String> {
+    Ok(crate::fork_update::update()?.map(|update| ReleaseInfo {
+        version: Version::current(),
+        identity: update.version,
+        channel: UpdateChannel::Stable,
+        build_id: None,
+        commit: None,
+        #[cfg(not(windows))]
+        target_protocol: Some(update.protocol),
+        #[cfg(not(windows))]
+        target_endpoint_generation: Some(update.endpoint_protocol_generation),
+        download_url: update.url,
+        sha256: Some(update.sha256),
+        #[cfg(windows)]
+        package_format: "zip".into(),
+        notes_body: String::new(),
+    }))
+}
+
+/// Only reports a newer version. Downloading or building waits for `herdr update`.
+fn announce_fork_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
+    let version = match crate::fork_update::newer_version() {
+        Ok(Some(version)) => version,
+        Ok(None) => return,
+        Err(err) => {
+            crate::logging::update_check_failed(&err);
+            return;
+        }
+    };
+    crate::logging::update_available(&version);
+    let notes = "### Changed\n- A newer build of the fork is available.";
+    if let Err(err) = crate::release_notes::save_pending(&version, notes) {
+        tracing::warn!("failed to save pending release notes: {err}");
+    }
+    let _ = events.blocking_send(crate::events::AppEvent::UpdateReady {
+        version,
+        install_command: update_install_command().to_string(),
+    });
 }
 
 fn parse_homebrew_formula_stable_version(input: &[u8]) -> Result<Version, String> {
@@ -2183,10 +2228,6 @@ fn preserve_preview_channel_for_install(
 
 /// Manual self-update command (`herdr update`).
 pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
-    if !crate::build_info::upstream_updates_enabled() {
-        return Err(FORK_UPDATE_DISABLED.into());
-    }
-
     let channel = UpdateChannel::configured();
 
     if is_homebrew_managed_install() {
@@ -2226,7 +2267,11 @@ pub fn self_update(options: SelfUpdateOptions) -> Result<Version, String> {
         return Err("run `herdr update` outside herdr after detaching from the session".into());
     }
 
-    eprintln!("checking {} channel for updates...", channel.as_str());
+    if crate::build_info::upstream_updates_enabled() {
+        eprintln!("checking {} channel for updates...", channel.as_str());
+    } else {
+        eprintln!("checking the fork for updates...");
+    }
 
     let current = Version::current();
 
@@ -2432,6 +2477,7 @@ fn print_outdated_integration_notice_with_updated_binary(updated_exe: &Path) {
 /// Runs in a background thread at startup.
 pub fn auto_update(events: tokio::sync::mpsc::Sender<crate::events::AppEvent>) {
     if !crate::build_info::upstream_updates_enabled() {
+        announce_fork_update(events);
         return;
     }
     crate::logging::update_check_started();

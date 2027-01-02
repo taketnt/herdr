@@ -12,18 +12,18 @@ Herdr issues: https://github.com/herdrdev/herdr/issues/761
 Vendored base: portable-pty 0.9.0
 ---
 diff --git a/vendor/portable-pty/Cargo.toml b/vendor/portable-pty/Cargo.toml
-index b8d11230..8a33abf9 100644
+index b8d1123..8a33abf 100644
 --- a/vendor/portable-pty/Cargo.toml
 +++ b/vendor/portable-pty/Cargo.toml
 @@ -102,8 +102,8 @@ version = "1.3"
  [target."cfg(windows)".dependencies.lazy_static]
  version = "1.4"
-
+ 
 -[target."cfg(windows)".dependencies.shared_library]
 -version = "0.1"
 +[target."cfg(windows)".dependencies.sha2]
 +version = "0.10"
-
+ 
  [target."cfg(windows)".dependencies.winapi]
  version = "0.3"
 @@ -112,6 +112,7 @@ features = [
@@ -35,7 +35,7 @@ index b8d11230..8a33abf9 100644
      "synchapi",
  ]
 diff --git a/vendor/portable-pty/Cargo.toml.orig b/vendor/portable-pty/Cargo.toml.orig
-index 0c3d6b8d..21abe3b6 100644
+index 0c3d6b8..21abe3b 100644
 --- a/vendor/portable-pty/Cargo.toml.orig
 +++ b/vendor/portable-pty/Cargo.toml.orig
 @@ -27,12 +27,13 @@ serde_support = ["serde", "serde_derive"]
@@ -54,7 +54,7 @@ index 0c3d6b8d..21abe3b6 100644
      "synchapi",
  ]}
 diff --git a/vendor/portable-pty/src/win/psuedocon.rs b/vendor/portable-pty/src/win/psuedocon.rs
-index 133eab52..d4f111bb 100644
+index 133eab5..5ea76e6 100644
 --- a/vendor/portable-pty/src/win/psuedocon.rs
 +++ b/vendor/portable-pty/src/win/psuedocon.rs
 @@ -4,17 +4,24 @@ use crate::win::procthreadattr::ProcThreadAttributeList;
@@ -88,10 +88,10 @@ index 133eab52..d4f111bb 100644
  use winapi::um::processthreadsapi::*;
  use winapi::um::winbase::{
      CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-@@ -30,26 +37,249 @@ pub const PSEUDOCONSOLE_WIN32_INPUT_MODE: DWORD = 0x4;
+@@ -30,26 +37,254 @@ pub const PSEUDOCONSOLE_WIN32_INPUT_MODE: DWORD = 0x4;
  #[allow(dead_code)]
  pub const PSEUDOCONSOLE_PASSTHROUGH_MODE: DWORD = 0x8;
-
+ 
 -shared_library!(ConPtyFuncs,
 -    pub fn CreatePseudoConsole(
 -        size: COORD,
@@ -189,7 +189,7 @@ index 133eab52..d4f111bb 100644
 +fn wide_string(value: &OsStr) -> Vec<u16> {
 +    value.encode_wide().chain(Some(0)).collect()
 +}
-
+ 
  fn load_conpty() -> ConPtyFuncs {
      // If the kernel doesn't export these functions then their system is
      // too old and we cannot run.
@@ -224,10 +224,15 @@ index 133eab52..d4f111bb 100644
 +}
 +
 +const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
++const CONPTY_DLL_SHA256: &str = if cfg!(target_arch = "aarch64") {
++    "db3d173640b172bafd42d5b541b638a9aeec1c7d0e40dd636bf02822a32c912c"
++} else {
++    "39fba2713e2495117b1591ae8c32a3b904bea7aa66069cf7815e2844c76d75d8"
++};
 +const CONPTY_FILES: &[(&str, &str)] = &[
 +    (
 +        "conpty.dll",
-+        "39fba2713e2495117b1591ae8c32a3b904bea7aa66069cf7815e2844c76d75d8",
++        CONPTY_DLL_SHA256,
 +    ),
 +    (
 +        "x64/OpenConsole.exe",
@@ -240,7 +245,7 @@ index 133eab52..d4f111bb 100644
 +];
 +
 +fn app_local_conpty_path() -> Result<Option<PathBuf>, String> {
-+    if std::env::consts::ARCH != "x86_64" {
++    if !matches!(std::env::consts::ARCH, "x86_64" | "aarch64") {
 +        return Ok(None);
 +    }
 +    let executable = std::env::current_exe()
@@ -345,13 +350,11 @@ index 133eab52..d4f111bb 100644
 +        }
 +        Ok(())
 +    }
-
+ 
 -    kernel
 +    let mut files = BTreeSet::new();
 +    visit(root, root, &mut files)?;
 +    Ok(files)
  }
-
+ 
  lazy_static! {
---
-2.50.1
