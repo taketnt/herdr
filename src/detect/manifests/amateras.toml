@@ -1,8 +1,7 @@
 id = "amateras"
-version = "2026.12.31.2"
+version = "2027.01.03.1"
 min_engine_version = 2
-updated_at = "2026-12-31T00:00:00Z"
-aliases = ["amateras-tui"]
+updated_at = "2027-01-03T00:00:00Z"
 
 # amateras is modeled on hermes: these rules start as a copy of hermes.toml
 # and are to be refined against observed amateras screens.

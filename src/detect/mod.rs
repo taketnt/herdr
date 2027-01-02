@@ -5,6 +5,7 @@
 
 pub mod manifest;
 pub mod manifest_update;
+mod signature;
 
 /// The detected state of a terminal pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -193,7 +194,7 @@ pub fn interactive_agent_executable(agent: Agent) -> &'static str {
         Agent::Letta => "letta",
         Agent::Maki => "maki",
         Agent::Muse => "muse",
-        Agent::Amateras => "amateras",
+        Agent::Amateras => signature::AMATERAS.process_names[0],
     }
 }
 
@@ -234,9 +235,9 @@ fn lookup_agent(name: &str) -> Option<Agent> {
         "letta" | "letta-code" | "letta code" => Some(Agent::Letta),
         "maki" => Some(Agent::Maki),
         "muse" | "muse-code" | "muse-cli" => Some(Agent::Muse),
-        "amateras" | "amateras-tui" => Some(Agent::Amateras),
         _ if is_muse_versioned_binary(name) => Some(Agent::Muse),
-        _ => None,
+        "amateras" => Some(Agent::Amateras),
+        _ => signature::agent_for_name(name),
     }
 }
 
@@ -256,7 +257,8 @@ fn is_muse_versioned_binary(name: &str) -> bool {
 /// Identify which agent is running from the process name.
 /// Returns `None` for plain shells or unrecognized programs.
 pub fn identify_agent(process_name: &str) -> Option<Agent> {
-    parse_agent_label(process_name)
+    let name = normalized_agent_lookup_name(process_name);
+    parse_agent_label(process_name).filter(|agent| signature::runs_as(*agent, &name))
 }
 
 pub fn identify_agent_in_job(job: &crate::platform::ForegroundJob) -> Option<(Agent, String)> {
@@ -395,7 +397,7 @@ fn normalized_process_name(process: &crate::platform::ForegroundProcess) -> Stri
     // A shortcut symlink changes argv0 and the process name but not the file that runs, and
     // a shortcut may even be spelled like another agent.
     if let Some(executable) = crate::platform::process_executable_name(process.pid) {
-        if identify_agent(&executable) == Some(Agent::Amateras) {
+        if identify_agent(&executable).is_some_and(signature::matches_executable) {
             return executable;
         }
     }
@@ -1038,8 +1040,10 @@ mod tests {
         assert_eq!(identify_agent("grok-build"), Some(Agent::Grok));
         assert_eq!(identify_agent("hermes"), Some(Agent::Hermes));
         assert_eq!(identify_agent("hermes-agent"), Some(Agent::Hermes));
-        assert_eq!(identify_agent("amateras"), Some(Agent::Amateras));
-        assert_eq!(identify_agent("amateras-tui"), Some(Agent::Amateras));
+        assert_eq!(identify_agent("amato"), Some(Agent::Amateras));
+        assert_eq!(identify_agent("amateras"), None);
+        assert_eq!(parse_agent_label("amateras"), Some(Agent::Amateras));
+        assert_eq!(identify_agent("amateras-tui"), None);
         assert_eq!(identify_agent("amateras-agent"), None);
         assert_eq!(identify_agent("kilo"), Some(Agent::Kilo));
         assert_eq!(identify_agent("kilo-code"), Some(Agent::Kilo));
@@ -1134,7 +1138,7 @@ mod tests {
             (Agent::Letta, "letta"),
             (Agent::Maki, "maki"),
             (Agent::Muse, "muse"),
-            (Agent::Amateras, "amateras"),
+            (Agent::Amateras, "amato"),
         ];
         assert_eq!(expected.len(), Agent::ALL.len());
         for (agent, executable) in expected {
