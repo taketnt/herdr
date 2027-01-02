@@ -224,7 +224,7 @@ fn channel_set(args: &[String]) -> std::io::Result<i32> {
     );
 
     if !crate::build_info::upstream_updates_enabled() {
-        println!("{}", crate::update::FORK_UPDATE_DISABLED);
+        println!("{}", crate::update::FORK_UPDATE_NO_CHANNELS);
         return Ok(0);
     }
 

@@ -155,10 +155,15 @@ fn load_conpty() -> ConPtyFuncs {
 }
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const CONPTY_DLL_SHA256: &str = if cfg!(target_arch = "aarch64") {
+    "db3d173640b172bafd42d5b541b638a9aeec1c7d0e40dd636bf02822a32c912c"
+} else {
+    "39fba2713e2495117b1591ae8c32a3b904bea7aa66069cf7815e2844c76d75d8"
+};
 const CONPTY_FILES: &[(&str, &str)] = &[
     (
         "conpty.dll",
-        "39fba2713e2495117b1591ae8c32a3b904bea7aa66069cf7815e2844c76d75d8",
+        CONPTY_DLL_SHA256,
     ),
     (
         "x64/OpenConsole.exe",
@@ -171,7 +176,7 @@ const CONPTY_FILES: &[(&str, &str)] = &[
 ];
 
 fn app_local_conpty_path() -> Result<Option<PathBuf>, String> {
-    if std::env::consts::ARCH != "x86_64" {
+    if !matches!(std::env::consts::ARCH, "x86_64" | "aarch64") {
         return Ok(None);
     }
     let executable = std::env::current_exe()
